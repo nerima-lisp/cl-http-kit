@@ -1,5 +1,6 @@
 (in-package #:http-kit/network)
 
+#+sbcl
 (defparameter +static-content-types+
   '(("html" . "text/html; charset=utf-8") ("css" . "text/css; charset=utf-8")
     ("js" . "text/javascript; charset=utf-8") ("json" . "application/json")
@@ -9,6 +10,7 @@
     ("webp" . "image/webp") ("ico" . "image/x-icon")
     ("woff2" . "font/woff2") ("pdf" . "application/pdf")))
 
+#+sbcl
 (defun %static-decode-path (path)
   (let ((bytes (make-array 0 :element-type '(unsigned-byte 8)
                             :adjustable t :fill-pointer 0)))
@@ -31,6 +33,7 @@
     (handler-case (sb-ext:octets-to-string bytes :external-format :utf-8)
       (sb-int:character-decoding-error () nil))))
 
+#+sbcl
 (defun %static-safe-path-p (path)
   (and (plusp (length path)) (char= (char path 0) #\/)
        (not (and (> (length path) 1)
@@ -38,14 +41,17 @@
        (not (member ".." (uiop:split-string path :separator '(#\/ #\\))
                     :test #'string=))))
 
+#+sbcl
 (defun %static-contained-p (root target)
   (let ((base (namestring root)) (name (namestring target)))
     (and (<= (length base) (length name))
          (string= base name :end2 (length base)))))
 
+#+sbcl
 (defun %static-response (status &optional headers body)
   (http-kit:make-http-response :status status :headers headers :body body))
 
+#+sbcl
 (defun make-static-file-handler (root &key (index-file "index.html") content-types)
   "Return a handler serving files under ROOT, resolving directories with INDEX-FILE."
   (unless (and (stringp index-file) (plusp (length index-file))
@@ -90,3 +96,8 @@
                                   (http-kit:make-http-header "Content-Length" (write-to-string length)))
                             body))))))
              (file-error () (%static-response 404)))))))))
+
+#-sbcl
+(defun make-static-file-handler (root &key (index-file "index.html") content-types)
+  (declare (ignore root index-file content-types))
+  (%network-unsupported))

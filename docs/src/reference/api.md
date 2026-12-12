@@ -1016,6 +1016,29 @@ including on non-local exits. After that transfer, only the session invokes
 CLOSE-STREAM; NIL retains the stream, and a successful upgrade transfers
 ownership to ON-UPGRADE.
 
+### `make-static-file-handler`
+
+```lisp
+(make-static-file-handler root &key (index-file "index.html") content-types)
+```
+
+On SBCL, return a function that accepts one HTTP request and returns an HTTP
+response serving a file under ROOT, a directory pathname or string. On other
+implementations, signal `http-unsupported-feature`. ROOT must be a trusted
+directory: replacement of its contents with an outward-pointing symlink between
+path validation and opening the file is not prevented.
+
+Directories resolve to INDEX-FILE, which must be a single file name. CONTENT-TYPES
+is an alist mapping extensions without the dot to MIME types, overriding or adding
+to the built-in mappings for HTML, CSS, JavaScript, JSON, SVG, XML, text, Org,
+PNG, JPEG, GIF, WebP, ICO, WOFF2, and PDF. Unknown extensions use
+`application/octet-stream`.
+
+The handler returns 400 for NUL or malformed percent encoding, 404 for paths
+outside ROOT or missing files, and 405 with `Allow: GET, HEAD` for other methods
+after path validation. GET returns the file body. HEAD returns the same response
+representation and headers as GET; the HTTP serializer omits its body on the wire.
+
 ### HTTPS server
 
 The optional `cl-http-kit/tls` system provides an HTTPS listener on SBCL.
