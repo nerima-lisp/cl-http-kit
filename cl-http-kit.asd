@@ -112,7 +112,8 @@
   :pathname "network"
   :serial t
   :components ((:file "package")
-               (:file "socket")))
+               (:file "socket")
+               (:file "static")))
 
 (asdf:defsystem "cl-http-kit/tls"
   :description "Optional cl-tls-kit TLS integration for cl-http-kit network streams."
@@ -229,6 +230,8 @@
                (:file "tests-client-p6")
                (:file "tests-runtime-coverage-boundaries")
                (:file "tests-network")
+               (:file "tests-static")
+               (:file "tests-static-wire")
                (:file "tests-network-tls-contract-boundaries")
                (:file "tests-network-tls-server")
                (:file "tests-https-listener")

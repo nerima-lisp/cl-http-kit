@@ -12,7 +12,8 @@
                 #:http-uri-host
                 #:http-uri-port
                 #:http-uri-scheme)
-  (:export #:open-http-tcp-stream
+  (:export #:make-static-file-handler
+           #:open-http-tcp-stream
            #:close-http-tcp-stream
            #:shutdown-http-tcp-stream
            #:http-network-resolve-host
