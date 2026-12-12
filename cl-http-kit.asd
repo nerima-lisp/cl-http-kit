@@ -233,6 +233,8 @@
                (:file "tests-static")
                (:file "tests-static-invalid")
                (:file "tests-static-coverage")
+               (:file "tests-static-pathnames")
+               (:file "tests-static-unsupported")
                (:file "tests-static-options")
                (:file "tests-static-wire")
                (:file "tests-network-tls-contract-boundaries")

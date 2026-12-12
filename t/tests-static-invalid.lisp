@@ -1,5 +1,6 @@
 (in-package #:http-kit/test)
 
+#+sbcl
 (deftest static-invalid-path-responses
   (let* ((directory (merge-pathnames (format nil "http-static-invalid-~36R/" (random (expt 2 64)))
                                      (uiop:temporary-directory)))

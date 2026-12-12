@@ -70,12 +70,10 @@
           (t
            (handler-case
                (let* ((relative (substitute #\/ #\\ (subseq path 1)))
-                      (candidate (merge-pathnames relative base)))
-                 (when (wild-pathname-p candidate)
-                   (error (quote file-error) :pathname candidate))
+                      (candidate (merge-pathnames (sb-ext:parse-native-namestring relative nil base) base)))
                  (let* ((resolved (truename candidate))
                         (file (if (uiop:directory-pathname-p resolved)
-                                  (truename (merge-pathnames index-file resolved))
+                                  (truename (merge-pathnames (sb-ext:parse-native-namestring index-file nil resolved) resolved))
                                   resolved)))
                    (if (or (not (%static-contained-p base file))
                            (uiop:directory-pathname-p file))

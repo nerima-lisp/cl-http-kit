@@ -14,7 +14,7 @@
                       (let ((request (static-test-request "GET" "/")))
                         (setf (http-message-kit::%uri-path (http-message-kit::%request-uri request)) path)
                         request)))
-               (dolist (case '(("/%FF" . 400) ("relative" . 404) ("/external" . 404) ("/%2A" . 404)))
+               (dolist (case '(("/%FF" . 400) ("relative" . 404) ("/external" . 404) ("/%2A" . 404) ("/%5Coutside" . 404)))
                  (ensure-equal (cdr case)
                                (http-response-status (funcall handler (request-with-path (car case)))))))))
       (when (probe-file directory) (uiop:delete-directory-tree directory :validate t)))))

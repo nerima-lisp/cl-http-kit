@@ -4,6 +4,7 @@
   (make-http-request :method method
                      :uri (make-http-uri :scheme "http" :authority "example.test" :path path)))
 
+#+sbcl
 (deftest static-file-handler-contract
   (let* ((directory (merge-pathnames (format nil "http-static-~36R/" (random (expt 2 64)))
                                      (uiop:temporary-directory)))
