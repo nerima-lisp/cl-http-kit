@@ -232,6 +232,7 @@
                (:file "tests-network")
                (:file "tests-static")
                (:file "tests-static-invalid")
+               (:file "tests-static-coverage")
                (:file "tests-static-options")
                (:file "tests-static-wire")
                (:file "tests-network-tls-contract-boundaries")
