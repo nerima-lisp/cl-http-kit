@@ -231,6 +231,7 @@
                (:file "tests-runtime-coverage-boundaries")
                (:file "tests-network")
                (:file "tests-static")
+               (:file "tests-static-invalid")
                (:file "tests-static-wire")
                (:file "tests-network-tls-contract-boundaries")
                (:file "tests-network-tls-server")
