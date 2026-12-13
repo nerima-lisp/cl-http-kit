@@ -6,6 +6,15 @@ historical release behavior, not the current API contract; see the
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-13
+
+### Added
+
+- Add `make-static-file-handler` to `cl-http-kit/network` for serving files
+  with GET and HEAD, directory indexes, and configurable content types. The
+  handler rejects paths outside the root. The root must be a trusted directory;
+  concurrent replacement of its contents with symlinks is not prevented.
+
 ## 0.5.0 - 2026-10-29
 
 ### Breaking changes
