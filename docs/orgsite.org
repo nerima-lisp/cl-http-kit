@@ -1,0 +1,18 @@
+#+TITLE: cl-http-kit
+#+DESCRIPTION: A portable, binary-safe HTTP client substrate.
+#+SITE_URL: https://nerima-lisp.github.io/cl-http-kit/
+#+REPO_URL: https://github.com/nerima-lisp/cl-http-kit
+
+- [[file:src/index.org][Home]]
+- [[file:src/getting-started.org][Getting Started]]
+- Guide
+  - [[file:src/guide/core-concepts.org][Core Concepts]]
+- Reference
+  - [[file:src/reference/api.org][API]]
+  - [[file:src/reference/architecture.org][Architecture]]
+  - [[file:src/reference/conditions.org][Conditions]]
+  - [[file:src/reference/compatibility.org][Compatibility]]
+- Project
+  - [[file:src/project/development.org][Development]]
+  - [[file:src/project/changelog.org][Changelog]]
+  - [[file:src/project/migration.org][Migration guide]]

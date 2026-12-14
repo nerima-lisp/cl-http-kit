@@ -4,6 +4,17 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
+    cl-nix-forge = {
+      url = "github:nerima-lisp/cl-nix-forge/v0.8.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.orgsite.follows = "orgsite";
+    };
+
+    orgsite = {
+      url = "github:nerima-lisp/orgsite/v0.1.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     cl-weave = {
       url = "github:nerima-lisp/cl-weave/v1.5.0";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -97,6 +108,8 @@
     {
       self,
       nixpkgs,
+      cl-nix-forge,
+      orgsite,
       cl-weave,
       cl-http-message-kit,
       cl-observability-kit,
@@ -142,7 +155,21 @@
         });
     in
     {
-      packages = forEachSystem (system: pkgs: { quic-peer = quicPeer pkgs; });
+      packages = forEachSystem (
+        system: pkgs: {
+          quic-peer = quicPeer pkgs;
+          docs = cl-nix-forge.lib.${system}.mkOrgsiteDocs {
+            root = ./docs;
+            orgsite = orgsite.packages.${system}.default;
+            pname = "cl-http-kit-docs";
+            meta = {
+              description = "Documentation for cl-http-kit";
+              homepage = "https://github.com/nerima-lisp/cl-http-kit";
+              license = pkgs.lib.licenses.mit;
+            };
+          };
+        }
+      );
 
       formatter = forEachSystem (
         system: pkgs:
@@ -198,9 +225,6 @@
               pkgs.coreutils
               pkgs.perl
               pkgs.ripgrep
-              pkgs.python3Packages.mkdocs
-              pkgs.python3Packages.mkdocs-material
-              pkgs.python3Packages.pymdown-extensions
             ]
             ++ sbclDependencies;
             shellHook = ''
@@ -794,24 +818,7 @@
                 touch "$out"
               '';
 
-          docs =
-            pkgs.runCommand "cl-http-kit-docs"
-              {
-                nativeBuildInputs = [
-                  (pkgs.python3.withPackages (pythonPackages: [
-                    pythonPackages.mkdocs
-                    pythonPackages.mkdocs-material
-                    pythonPackages.pymdown-extensions
-                  ]))
-                ];
-              }
-              ''
-                export XDG_CACHE_HOME="$TMPDIR/cache"
-                mkdir -p "$XDG_CACHE_HOME"
-                cd ${source}
-                mkdocs build --strict --config-file docs/mkdocs.yml --site-dir "$out"
-                test -s "$out/index.html"
-              '';
+          docs = self.packages.${system}.docs;
         }
       );
     };
