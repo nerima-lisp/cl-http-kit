@@ -1,4 +1,19 @@
 (in-package #:http-kit/test)
+
+#+sbcl
+(deftest http2-scheduler-write-queue-preserves-fifo
+  (let* ((stream (make-instance (quote binary-session-stream) :input (octets)))
+         (connection (http-kit/http2:make-http2-connection :stream stream))
+         (first (octets 1))
+         (second (octets 2)))
+    (unwind-protect
+         (sb-thread:with-mutex ((http-kit/http2::%http2-connection-scheduler-lock connection))
+           (http-kit/http2::%h2-scheduler-enqueue-write-locked connection first nil (function identity))
+           (http-kit/http2::%h2-scheduler-enqueue-write-locked connection second nil (function identity))
+           (ensure-equal first (first (http-kit/http2::%h2-scheduler-pop-write-locked connection)))
+           (ensure-equal second (first (http-kit/http2::%h2-scheduler-pop-write-locked connection)))
+           (ensure-equal nil (http-kit/http2::%h2-scheduler-pop-write-locked connection)))
+      (http-kit/http2:close-http2-connection connection))))
 #+sbcl
 (progn
   (defclass h2-control-write-failure-stream (binary-session-stream)
