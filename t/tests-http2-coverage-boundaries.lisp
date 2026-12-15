@@ -1,6 +1,30 @@
 (in-package #:http-kit/test)
 
 #+sbcl
+(deftest http2-scheduler-batches-returned-flow-credit
+  (let* ((stream (make-instance (quote binary-session-stream) :input (octets)))
+         (connection (http-kit/http2:make-http2-connection :stream stream :batch-flow-control-p t))
+         (clock (lambda () 0))
+         (entry1 (http-kit/http2::%make-h2-batch-entry :stream-id 1))
+         (entry3 (http-kit/http2::%make-h2-batch-entry :stream-id 3)))
+    (unwind-protect
+         (progn
+           (dotimes (index 1000)
+             (declare (ignore index))
+             (http-kit/http2::%h2-scheduler-return-flow-credit connection 1 1 clock nil nil entry1))
+           (ensure-equal 0 (length (binary-session-output stream)))
+           (http-kit/http2::%h2-scheduler-return-flow-credit connection 1 15383 clock nil nil entry1)
+           (let ((frames (server-output-frames (binary-session-output stream))))
+             (ensure-equal (list 1 0) (mapcar (function http-kit/http2::%h2-frame-stream-id) frames))
+             (ensure-equal (list 16383 16383) (mapcar (lambda (frame) (http-kit/http2::%h2-u32 (http-kit/http2::%h2-frame-payload frame) 0)) frames)))
+           (http-kit/http2::%h2-scheduler-return-flow-credit connection 0 16383 clock t nil)
+           (http-kit/http2::%h2-scheduler-return-flow-credit connection 3 16383 clock nil t entry3)
+           (ensure-equal (list 1 0 0 3) (mapcar (function http-kit/http2::%h2-frame-stream-id) (server-output-frames (binary-session-output stream))))
+           (http-kit/http2::%h2-scheduler-return-flow-credit connection 3 1 clock nil t entry3)
+           (ensure-equal 1 (http-kit/http2::%h2-batch-entry-pending-credit entry3)))
+      (http-kit/http2:close-http2-connection connection))))
+
+#+sbcl
 (deftest http2-scheduler-starting-wait-observes-cancellation-and-ready
   (dolist (mode (list :cancelled :ready))
     (let* ((stream (make-instance 'binary-session-stream :input (octets)))

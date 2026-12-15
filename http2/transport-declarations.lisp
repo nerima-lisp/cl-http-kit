@@ -35,7 +35,7 @@
                        peer-stream-windows session-started-p scheduler-reader
                        goaway-last-stream-id closed-p max-control-frames
                        max-control-window max-pending-information-callbacks
-                       control-frame-times)))
+                       control-frame-times batch-flow-control-p)))
   stream
   (close-stream #'close)
   max-frame-size
@@ -80,7 +80,10 @@
   (scheduler-first-peer-frame-p t)
   (scheduler-last-opened-stream-id 0)
   (scheduler-ping-waiters nil)
-  (scheduler-entries nil))
+  (scheduler-entries nil)
+  (batch-flow-control-p nil)
+  (pending-connection-credit 0)
+  #+sbcl (credit-lock (sb-thread:make-mutex :name "HTTP/2 flow credit")))
 
 (defun http2-connection-open-p (connection)
   (and (http2-connection-p connection)
