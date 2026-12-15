@@ -2,14 +2,15 @@
 
 #+sbcl
 (defstruct (%h2-server-body-queue
-             (:constructor %make-h2-server-body-queue (credit-function)))
+             (:constructor %make-h2-server-body-queue (credit-function &optional (wait-function (function sb-thread:condition-wait)))))
   (lock (sb-thread:make-mutex :name "HTTP/2 server body"))
   (ready (sb-thread:make-waitqueue :name "HTTP/2 server body ready"))
   (chunks nil)
   (tail nil)
   (buffered 0)
   (ended-p nil)
-  credit-function)
+  credit-function
+  wait-function)
 
 #+sbcl
 (defun %h2-server-body-queue-push (queue chunk)
@@ -40,7 +41,7 @@
           (sb-thread:with-mutex ((%h2-server-body-queue-lock queue))
             (loop until (or (%h2-server-body-queue-chunks queue)
                             (%h2-server-body-queue-ended-p queue))
-                  do (sb-thread:condition-wait
+                  do (funcall (%h2-server-body-queue-wait-function queue)
                       (%h2-server-body-queue-ready queue)
                       (%h2-server-body-queue-lock queue)))
             (when (%h2-server-body-queue-chunks queue)
