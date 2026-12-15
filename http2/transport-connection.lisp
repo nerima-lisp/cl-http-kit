@@ -65,14 +65,12 @@
           (max-control-frames 100)
           (max-control-window 1.0d0)
           (max-pending-information-callbacks 16)
-          batch-flow-control-p
           (clock-function #'http-kit::%monotonic-time))
   "Create a reusable HTTP/2 connection over an already negotiated stream.
 
 STREAM must be a binary bidirectional stream.  The caller owns socket, TLS,
 ALPN, proxy, and DNS negotiation; this object owns the HTTP/2 preface,
-SETTINGS, stream identifiers, HPACK decoder state, and control frames.
-BATCH-FLOW-CONTROL-P aggregates receive credit before sending window updates."
+SETTINGS, stream identifiers, HPACK decoder state, and control frames."
   (unless (streamp stream)
     (error 'http-kit:http-connection-error
            :message "MAKE-HTTP2-CONNECTION requires a stream."
@@ -110,7 +108,6 @@ BATCH-FLOW-CONTROL-P aggregates receive credit before sending window updates."
    :max-fields max-fields
    :max-concurrent-streams max-concurrent-streams
    :max-body-bytes max-body-bytes
-   :batch-flow-control-p batch-flow-control-p
    :max-control-frames max-control-frames
    :max-control-window max-control-window
    :max-pending-information-callbacks max-pending-information-callbacks
@@ -1423,7 +1420,6 @@ concurrent streams should use SEND-HTTP2-REQUESTS-OVER-CONNECTION."
                            :adjustable t
                            :fill-pointer 0))
   (body-length 0)
-  (pending-credit 0)
   (response-complete-p nil)
   (request-state :reserved)
   (cancelled-p nil)
@@ -1596,28 +1592,12 @@ CONTINUATION frames must still be consumed contiguously from that queue."
 
   (defun %h2-scheduler-return-flow-credit
       (connection stream-id increment clock-function
-       &optional connection-only-p stream-only-p entry)
-    (unless (%http2-connection-batch-flow-control-p connection)
-      (let ((writer (%h2-scheduler-control-writer connection clock-function)))
-        (unless connection-only-p (%h2-send-window-update writer stream-id increment))
-        (unless stream-only-p (%h2-send-window-update writer 0 increment)))
-      (return-from %h2-scheduler-return-flow-credit nil))
-    (let ((stream-credit 0) (connection-credit 0)
-          (threshold (floor +http2-default-window-size+ 4)))
-      (sb-thread:with-mutex ((%http2-connection-credit-lock connection))
-        (unless connection-only-p
-          (incf (%h2-batch-entry-pending-credit entry) increment)
-          (when (>= (%h2-batch-entry-pending-credit entry) threshold)
-            (setf stream-credit (%h2-batch-entry-pending-credit entry)
-                  (%h2-batch-entry-pending-credit entry) 0)))
-        (unless stream-only-p
-          (incf (%http2-connection-pending-connection-credit connection) increment)
-          (when (>= (%http2-connection-pending-connection-credit connection) threshold)
-            (setf connection-credit (%http2-connection-pending-connection-credit connection)
-                  (%http2-connection-pending-connection-credit connection) 0))))
-      (let ((writer (%h2-scheduler-control-writer connection clock-function)))
-        (when (plusp stream-credit) (%h2-send-window-update writer stream-id stream-credit))
-        (when (plusp connection-credit) (%h2-send-window-update writer 0 connection-credit)))))
+       &optional connection-only-p stream-only-p)
+    (let ((writer (%h2-scheduler-control-writer connection clock-function)))
+      (unless connection-only-p
+        (%h2-send-window-update writer stream-id increment))
+      (unless stream-only-p
+        (%h2-send-window-update writer 0 increment))))
 
   (defun %h2-scheduler-enqueue-callback-locked (entry event)
     (when (eq (first event) :response-headers)
@@ -1836,7 +1816,7 @@ CONTINUATION frames must still be consumed contiguously from that queue."
                        connection
                        (%h2-batch-entry-stream-id entry)
                        (fourth event)
-                       clock-function nil t entry))
+                       clock-function nil t))
                     (%h2-scheduler-publish-response-if-ready
                      connection entry))))
                (:body-limit-error
@@ -2657,7 +2637,7 @@ CONTINUATION frames must still be consumed contiguously from that queue."
                                                    (%h2-batch-entry-error entry))
                                          (%h2-scheduler-return-flow-credit
                                           connection stream-id flow-controlled-length
-                                          clock-function nil t entry)))))
+                                          clock-function nil t)))))
             (when response
               (%h2-scheduler-mark-response connection entry response))
             nil)))) ((= type +http2-continuation-type+)
