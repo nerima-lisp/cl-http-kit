@@ -16,12 +16,12 @@
     };
 
     cl-weave = {
-      url = "github:nerima-lisp/cl-weave/v1.5.0";
+      url = "github:nerima-lisp/cl-weave/v1.7.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
     cl-hpack-codec-kit = {
-      url = "github:nerima-lisp/cl-hpack-codec-kit/08bc4c9ff1bcedb0624ad65d567a5e2d213b7ab9";
+      url = "github:nerima-lisp/cl-hpack-codec-kit/v1.1.2";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.cl-weave.follows = "cl-weave";
     };
@@ -34,15 +34,14 @@
     };
 
     cl-observability-kit = {
-      url = "github:nerima-lisp/cl-observability-kit/v0.1.0";
+      url = "github:nerima-lisp/cl-observability-kit/v1.1.0";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.cl-weave.follows = "cl-weave";
     };
 
     cl-concurrent-kit = {
-      url = "github:nerima-lisp/cl-concurrent-kit/v0.6.1";
+      url = "github:nerima-lisp/cl-concurrent-kit/v0.8.0";
       inputs.nixpkgs.follows = "nixpkgs";
-      inputs.cl-boundary-kit.follows = "cl-boundary-kit";
       inputs.cl-date-kit.follows = "cl-date-kit";
     };
 
@@ -53,7 +52,7 @@
     };
 
     cl-date-kit = {
-      url = "github:nerima-lisp/cl-date-kit/v1.0.0";
+      url = "github:nerima-lisp/cl-date-kit/v1.2.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -63,18 +62,18 @@
     };
 
     cl-codec-kit = {
-      url = "github:nerima-lisp/cl-codec-kit/v0.5.0";
+      url = "github:nerima-lisp/cl-codec-kit/v0.6.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
     cl-crypto-kit = {
-      url = "github:nerima-lisp/cl-crypto-kit/761e95926923eba809f3e5deac88e68414aef894";
+      url = "github:nerima-lisp/cl-crypto-kit/v0.2.2";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.cl-weave.follows = "cl-weave";
     };
 
     cl-deflate-kit = {
-      url = "github:nerima-lisp/cl-deflate-kit/main";
+      url = "github:nerima-lisp/cl-deflate-kit/v0.5.0";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.cl-weave.follows = "cl-weave";
     };
@@ -87,7 +86,7 @@
     };
 
     cl-quic-kit = {
-      url = "github:nerima-lisp/cl-quic-kit/16d6f5987ae8ff75342cfd4d5085c6b936104e96";
+      url = "github:nerima-lisp/cl-quic-kit/v0.2.7";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.cl-crypto-kit.follows = "cl-crypto-kit";
       inputs.cl-tls-kit.follows = "cl-tls-kit";
@@ -362,11 +361,8 @@
               export CL_SOURCE_REGISTRY="''${CL_SOURCE_REGISTRY:-$PWD//:${sourceRegistry}}"
               test_timeout_ms="''${CL_WEAVE_TEST_TIMEOUT_MS:-30000}"
               max_workers="''${CL_WEAVE_MAX_WORKERS:-1}"
-              exec sbcl --noinform --no-userinit --no-sysinit --non-interactive \
-                --eval '(require :asdf)' \
-                --eval '(asdf:load-system "cl-weave")' \
-                --eval '(cl-weave/cli:main)' \
-                -- run cl-http-kit/test \
+              exec sbcl --noinform --no-userinit --no-sysinit --script run-tests.lisp \
+                run cl-http-kit/test \
                 --test-timeout-ms "$test_timeout_ms" \
                 --max-workers "$max_workers" \
                 --bail true \
@@ -575,7 +571,8 @@
             ++ map (dependency: "${dependency}//") sbclDependencies
           );
         in
-        {
+        rec {
+          default = test;
           test-core =
             pkgs.runCommand "cl-http-kit-test-core"
               {
@@ -700,11 +697,8 @@
                 export SBCL_HOME="${pkgs.sbcl}/lib/sbcl"
                 export CL_SOURCE_REGISTRY="$PWD//:${sourceRegistry}"
                 test_command=(
-                  sbcl --noinform --no-userinit --no-sysinit --non-interactive
-                  --eval '(require :asdf)'
-                  --eval '(asdf:load-system "cl-weave")'
-                  --eval '(cl-weave/cli:main)'
-                  -- run cl-http-kit/test
+                  sbcl --noinform --no-userinit --no-sysinit --script run-tests.lisp
+                  run cl-http-kit/test
                   --test-timeout-ms "''${CL_WEAVE_TEST_TIMEOUT_MS:-30000}"
                   --max-workers "''${CL_WEAVE_MAX_WORKERS:-1}"
                   --bail true

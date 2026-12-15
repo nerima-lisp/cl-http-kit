@@ -1,0 +1,26 @@
+name: Release
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@e50d5f73bfe71c2dd0aa4218de8f4afa59f8f81d
+      - name: Verify version
+        run: |
+          version=$(nix develop --command sbcl --noinform --non-interactive --eval '(require :asdf)' --eval '(asdf:load-asd (truename "cl-http-kit.asd"))' --eval '(format t "~A" (asdf:component-version (asdf:find-system "cl-http-kit")))')
+          test "$version" = "${GITHUB_REF_NAME#v}"
+      - run: nix flake check --max-jobs 1 -L
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
+        with:
+          draft: true

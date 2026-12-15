@@ -4,12 +4,15 @@ on:
   pull_request:
   push:
 
+permissions:
+  contents: read
 jobs:
-  nix-flake-check:
+  check:
+    timeout-minutes: 60
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: DeterminateSystems/nix-installer-action@v20
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: DeterminateSystems/nix-installer-action@786fff0690178f1234e4e1fe9b536e94f5433196
       # One build at a time: the HTTP/3 loopback in checks.test sends a 1 MiB
       # upload under a 10 s timeout, and other check builds running beside it
       # slowed the upload past that timeout.
