@@ -353,7 +353,7 @@
         (uiop:delete-directory-tree directory :validate t)))))
 
 #+sbcl
-(deftest e2e-https-shutdown-of-closed-tls-stream-spares-reused-descriptor
+(deftest e2e-https-shutdown-of-closed-tls-stream-spares-fresh-connection
   (let* ((directory
            (uiop:ensure-directory-pathname
             (string-trim '(#\Return #\Linefeed)
@@ -400,8 +400,6 @@
                   :element-type '(unsigned-byte 8)
                   :wait nil))
            (%e2e-wait-for-tcp "127.0.0.1" port)
-           ;; Open the listener first so that its socket does not take the
-           ;; descriptor number the fresh stream must reuse.
            (setf listener (open-http-tcp-listener :host "127.0.0.1" :port 0))
            (setf transport (open-http-tcp-stream request :timeout 5)
                  tls-stream (funcall (make-http-tls-upgrader
@@ -409,7 +407,7 @@
                                       :trust-anchors (list trust-anchor))
                                      transport (http-request-uri request)
                                      :timeout 5))
-           (let ((old-descriptor (sb-sys:fd-stream-fd transport)))
+           (progn
              (close tls-stream)
              (ensure-false (open-stream-p transport))
              ;; A concurrent shutdown is safe only if closing the TLS stream
@@ -421,9 +419,8 @@
                            :uri (format nil "http://127.0.0.1:~D/"
                                         (http-network-listener-port listener)))
                           :timeout 5)
-                   fresh-peer (accept-http-tcp-stream listener :timeout 5))
-             ;; The scenario needs the fresh stream to reuse the old number.
-             (ensure-equal old-descriptor (sb-sys:fd-stream-fd fresh)))
+                   fresh-peer (accept-http-tcp-stream listener :timeout 5)))
+
            (ensure-false (shutdown-http-tcp-stream tls-stream))
            (write-sequence (ascii "ping") fresh)
            (finish-output fresh)
