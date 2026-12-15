@@ -1,6 +1,33 @@
 (in-package #:http-kit/test)
 
 #+sbcl
+(deftest http2-scheduler-starting-wait-observes-cancellation-and-ready
+  (dolist (mode (list :cancelled :ready))
+    (let* ((stream (make-instance 'binary-session-stream :input (octets)))
+           (connection (http-kit/http2:make-http2-connection :stream stream))
+           (request (make-http-request :method "GET" :uri "https://example.test/"))
+           (calls 0)
+           (clock-calls 0))
+      (unwind-protect
+           (progn
+             (setf (http-kit/http2::%http2-connection-session-start-state connection) :starting)
+             (signals simple-error
+               (http-kit/http2::%h2-scheduler-open-entry
+                connection request nil nil 65536 256 nil 100
+                (lambda () (incf clock-calls) 0) nil nil nil nil t nil nil
+                (lambda ()
+                  (incf calls)
+                  (when (and (eq mode :ready) (= calls 3))
+                    (setf (http-kit/http2::%http2-connection-session-start-state connection) :ready))
+                  (if (eq mode :cancelled) (>= calls 3) (>= calls 5)))
+                (lambda () (make-condition 'simple-error :format-control "cancelled")) nil))
+             (ensure-true (>= calls 5))
+             (ensure-true (plusp clock-calls))
+             (ensure-equal (if (eq mode :ready) :ready :starting)
+                           (http-kit/http2::%http2-connection-session-start-state connection)))
+        (http-kit/http2:close-http2-connection connection)))))
+
+#+sbcl
 (deftest http2-scheduler-write-queue-preserves-fifo
   (let* ((stream (make-instance (quote binary-session-stream) :input (octets)))
          (connection (http-kit/http2:make-http2-connection :stream stream))
