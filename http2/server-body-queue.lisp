@@ -1,5 +1,25 @@
 (in-package #:http-kit/http2)
 
+(defstruct http2-stream-io reader headers data end (bytes-read 0))
+
+(defun read-http2-stream-chunk (stream &key max-body-bytes)
+  (unless (or (null max-body-bytes) (and (integerp max-body-bytes) (not (minusp max-body-bytes))))
+    (error (quote http-kit:http-protocol-error) :message "Invalid stream body limit" :operation :http2-server :detail max-body-bytes))
+  (let ((chunk (funcall (http2-stream-io-reader stream))))
+    (unless (eq chunk :end)
+      (incf (http2-stream-io-bytes-read stream) (length chunk))
+      (http-kit::%check-limit :body (http2-stream-io-bytes-read stream) max-body-bytes :operation :http2-server))
+    chunk))
+
+(defun write-http2-stream-headers (stream &key (status 200) headers)
+  (funcall (http2-stream-io-headers stream) status headers))
+
+(defun write-http2-stream-data (stream data)
+  (funcall (http2-stream-io-data stream) data))
+
+(defun end-http2-stream (stream &key trailers)
+  (funcall (http2-stream-io-end stream) trailers))
+
 #+sbcl
 (defstruct (%h2-server-body-queue
              (:constructor %make-h2-server-body-queue (credit-function &optional (wait-function (function sb-thread:condition-wait)))))

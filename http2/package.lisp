@@ -49,4 +49,11 @@
    #:send-http2-request-over-connection/cps
    #:send-http2-requests-over-connection
    #:send-http2-requests-over-connection/cps
-   #:serve-http2-session #:clear-http2-connection-manager))
+   #:serve-http2-session #:clear-http2-connection-manager
+   #:http2-stream-io
+   #:http2-stream-io-p
+   #:read-http2-stream-chunk
+   #:write-http2-stream-headers
+   #:write-http2-stream-data
+   #:end-http2-stream))
+
