@@ -332,7 +332,7 @@
           (let ((child (assoc (first record) input :test #'equal)))
             (when child (bit-ior (cddr record) (cddr child) (cddr record)))))))
     (http-coverage-child-merge::write-form (merge-pathnames "before.native" *output*) before)
-    (sb-cover:report (merge-pathnames "before-report/" *output*))
+    (progn (sb-ext:gc :full t) (sb-cover:report (merge-pathnames "before-report/" *output*) :if-matches (lambda (path) (format t "CHILD-REPORT before ~A heap=~D consed=~D~%" path (sb-kernel:dynamic-usage) (sb-ext:get-bytes-consed)) (finish-output) t)))
     (http-coverage-child-merge:merge-pending)
     (check (and (equal payload-seal
                        (mapcar (lambda (ticket) (getf ticket :digest)) tickets))
@@ -361,7 +361,7 @@
       (check (and (> delta 0) (> client-delta 0) (> branches 0)) :real-child-only-coverage)
       (check (> negative 0) :unexecuted-native-negatives-preserved)
       (http-coverage-child-merge::write-form (merge-pathnames "after.native" *output*) after)
-      (sb-cover:report (merge-pathnames "after-report/" *output*))
+      (progn (sb-ext:gc :full t) (sb-cover:report (merge-pathnames "after-report/" *output*) :if-matches (lambda (path) (format t "CHILD-REPORT after ~A heap=~D consed=~D~%" path (sb-kernel:dynamic-usage) (sb-ext:get-bytes-consed)) (finish-output) t)))
       (check (raw-equal after (sb-cover:save-coverage)) :html-report-does-not-change-native)
       (check (equal (http-coverage-child-merge::collector-manifest collector)
                     (http-coverage-child-merge::hashes
