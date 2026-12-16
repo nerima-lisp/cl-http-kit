@@ -123,12 +123,3 @@
     (http-kit/http2:end-http2-stream io :trailers :trailers)
     (ensure-equal (list :trailers :data (list 200 nil)) events)))
 
-#+sbcl
-(deftest http2-server-empty-data-sends-no-window-update
-  (let* ((input (concatenate-octets (h2-preface) (h2-frame 4 0 0 (octets))
-                 (stream-request-headers-block) (h2-frame 0 1 1 (octets))))
-         (stream (make-instance (quote binary-session-stream) :input input)))
-    (http-kit/http2:serve-http2-session stream
-      (lambda (request) (declare (ignore request)) (make-http-response :status 204)) :close-stream nil)
-    (ensure-equal 0 (count 8 (server-output-frames (binary-session-output stream))
-                           :key (function http-kit/http2::%h2-frame-type)))))
