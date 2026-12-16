@@ -127,4 +127,36 @@
                  (or (not flags-supplied-p)
                      (= (http-kit/http2::%h2-frame-flags frame) flags))))
           (streaming-output-frames stream)))
+
+  (defun wait-for-streaming-state (lock waitqueue predicate)
+    (sb-thread:with-mutex (lock)
+      (loop until (funcall predicate)
+            do (sb-thread:condition-wait waitqueue lock)))
+    nil)
+
+  (defun start-streaming-session (stream handler &rest options)
+    (let ((outcome (list nil nil)))
+      (values
+       (sb-thread:make-thread
+        (lambda ()
+          (handler-case
+              (multiple-value-bind (count reason)
+                  (apply #'http-kit/http2:serve-http2-session
+                         stream nil
+                         :stream-handler handler
+                         :close-stream nil
+                         options)
+                (setf (car outcome) count
+                      (second outcome) reason))
+            (error (condition)
+              (setf (second outcome) condition)))))
+       outcome)))
+
+  (defun stream-request-headers-block (&optional (end-stream-p nil))
+    (h2-frame 1 (if end-stream-p 5 4) 1
+              (h2-header-block
+               (cons ":method" "POST")
+               (cons ":scheme" "https")
+               (cons ":authority" "example.com")
+               (cons ":path" "/stream"))))
 )
