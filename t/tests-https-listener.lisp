@@ -717,6 +717,61 @@
                                 context))))
           (stop-http-server server :graceful-timeout 1)))))
 
+  (deftest https-listener-advertises-only-h2-for-stream-handler-servers
+    (%with-https-listener-test-stubs (context)
+      (let ((stream-handler (lambda (request stream-io)
+                              (declare (ignore request stream-io))))
+            (server nil))
+        (dolist (overrides '((:handler nil :stream-handler nil)
+                             (:handler nil :stream-handler "invalid")
+                             (:handler 42)
+                             (:stream-handler 42)
+                             (:stream-handler #'identity)))
+          (ensure-true
+           (handler-case
+               (progn (apply #'%https-listener-make-server overrides) nil)
+             (http-server-error () t))))
+        (setf server
+              (%https-listener-make-server
+               :handler nil
+               :stream-handler stream-handler
+               :on-error (lambda (condition details)
+                           (%https-listener-record-error context condition details))))
+        (unwind-protect
+             (progn
+               (start-http-server server)
+               (ensure-equal '("h2")
+                             (getf (%https-listener-test-context-wrapper-options context)
+                                   :alpn-protocols))
+               (sb-thread:with-mutex ((%https-listener-test-context-lock context))
+                 (setf (%https-listener-test-context-alpn context) "http/1.1"))
+               (let ((client (%https-listener-connect server)))
+                 (close-http-tcp-stream client))
+               (%https-listener-wait
+                (lambda ()
+                  (and (= 1 (length (%https-listener-errors context)))
+                       (zerop (%https-listener-connection-count server)))))
+               (ensure-equal :unsupported-alpn
+                             (http-server-error-reason-code
+                              (first (first (%https-listener-errors context)))))
+               (ensure-equal nil (%https-listener-test-context-session-calls context))
+               (sb-thread:with-mutex ((%https-listener-test-context-lock context))
+                 (setf (%https-listener-test-context-alpn context) "h2"))
+               (let ((client (%https-listener-connect server)))
+                 (close-http-tcp-stream client))
+               (%https-listener-wait
+                (lambda ()
+                  (and (= 1 (length (%https-listener-test-context-session-calls context)))
+                       (zerop (%https-listener-connection-count server)))))
+               (let* ((call (first (%https-listener-test-context-session-calls context)))
+                      (options (third call)))
+                 (ensure-equal :http2 (first call))
+                 (ensure-equal nil (second call))
+                 (ensure-true (eq stream-handler (getf options :stream-handler))))
+               (stop-http-server server :graceful-timeout 1)
+               (setf server nil))
+          (when server (stop-http-server server :graceful-timeout 1))))))
+
   (deftest https-listener-enforces-handshake-cap-and-recovers
     (%with-https-listener-test-stubs (context)
       (let ((server nil)

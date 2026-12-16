@@ -16,8 +16,7 @@
 
 (defvar *http-server-clock-function* #'http-kit::%monotonic-time)
 
-(defstruct (http-server (:constructor %make-http-server))
-  host
+(defstruct (http-server (:constructor %make-http-server)) stream-handler host
   port
   handler
   certificate-chain
@@ -125,14 +124,14 @@
       (%http-server-configuration-error :ticket-key-store-unavailable))))
 
 (defun %http-server-make-tls-wrapper
-    (certificate-chain private-key ticket-key-store)
+    (certificate-chain private-key ticket-key-store &optional stream-handler)
   (handler-case
       (let ((wrapper
               (http-kit/tls:make-http-tls-server-wrapper
                :certificate-chain certificate-chain
                :private-key private-key
                :ticket-key-store ticket-key-store
-               :alpn-protocols '("h2" "http/1.1")
+               :alpn-protocols (if stream-handler (list "h2") (list "h2" "http/1.1"))
                :clock-function #'%http-server-now)))
         (unless (functionp wrapper)
           (%http-server-configuration-error :invalid-tls-wrapper))
@@ -322,8 +321,7 @@
     (values release-succeeded-p deferred-p))))
 
 (defun make-http-server
-    (&key (transport :https)
-      host port handler certificate-chain private-key ticket-key-store
+    (&key stream-handler (transport :https) host port handler certificate-chain private-key ticket-key-store
       (max-connections 128)
       (max-handshakes 32)
       (max-concurrent-streams 100)
@@ -344,8 +342,7 @@
     (%http-server-configuration-error :invalid-host))
   (unless (and (integerp port) (<= 0 port 65535))
     (%http-server-configuration-error :invalid-port))
-  (unless (functionp handler)
-    (%http-server-configuration-error :invalid-handler))
+  (unless (or (and (functionp handler) (null stream-handler)) (and (null handler) (functionp stream-handler))) (%http-server-configuration-error :invalid-handler))
   (unless (and (consp certificate-chain) private-key)
     (%http-server-configuration-error :missing-tls-credentials))
   (unless (or (null on-event) (functionp on-event))
@@ -378,11 +375,9 @@
     (unwind-protect
          (progn
            (setf wrapper
-                 (%http-server-make-tls-wrapper
-                  certificate-chain private-key store))
+                 (%http-server-make-tls-wrapper certificate-chain private-key store stream-handler))
            (setf server
-                 (%make-http-server
-                  :host host
+                 (%make-http-server :stream-handler stream-handler :host host
                   :port port
                   :handler handler
                   :certificate-chain certificate-chain
@@ -760,10 +755,7 @@
                        :phase :session))
               (decf (http-server-buffered-body-bytes server) amount)))))
     (if (eq protocol :http2)
-        (http-kit/http2:serve-http2-session
-         stream
-         (http-server-handler server)
-         :max-concurrent-streams (http-server-max-concurrent-streams server)
+        (http-kit/http2:serve-http2-session stream (http-server-handler server) :stream-handler (http-server-stream-handler server) :max-concurrent-streams (http-server-max-concurrent-streams server)
          :max-header-bytes (http-server-max-header-bytes server)
          :max-fields (http-server-max-fields server)
          :max-body-bytes (http-server-max-body-bytes server)
@@ -809,8 +801,7 @@
                        (http-kit/tls:http-tls-selected-alpn-protocol tls-stream)))
                  (setf protocol
                        (cond ((and (stringp alpn) (string= alpn "h2")) :http2)
-                             ((and (stringp alpn)
-                                   (string= alpn "http/1.1"))
+                             ((and (null (http-server-stream-handler server)) (stringp alpn) (string= alpn "http/1.1"))
                               :http1)))
                  (unless protocol
                    (error 'http-server-error
