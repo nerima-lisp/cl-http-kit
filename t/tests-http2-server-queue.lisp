@@ -97,3 +97,38 @@
                          (http-kit/http2::%h2-server-body-queue-read queue)))
     (ensure-equal :end (http-kit/http2::%h2-server-body-queue-read queue))
     (ensure-equal '(3 2) (nreverse credits))))
+
+#+sbcl
+(deftest http2-stream-handler-enforces-per-stream-body-limit
+  (let* ((chunks (list (ascii "abc") (ascii "de") :end))
+         (io (http-kit/http2::make-http2-stream-io :reader (lambda () (pop chunks)))))
+    (signals http-protocol-error (http-kit/http2:read-http2-stream-chunk io :max-body-bytes -1))
+    (signals http-protocol-error (http-kit/http2:read-http2-stream-chunk io :max-body-bytes :invalid))
+    (ensure-equal "abc" (octets-as-string (http-kit/http2:read-http2-stream-chunk io :max-body-bytes 4)))
+    (signals http-size-limit-exceeded (http-kit/http2:read-http2-stream-chunk io :max-body-bytes 4))
+    (ensure-equal :end (http-kit/http2:read-http2-stream-chunk io :max-body-bytes 4))))
+
+#+sbcl
+(deftest http2-stream-io-dispatches-operations
+  (let* ((events nil) (chunks (list (ascii "x") :end))
+         (io (http-kit/http2::make-http2-stream-io
+              :reader (lambda () (pop chunks))
+              :headers (lambda (status headers) (push (list status headers) events))
+              :data (lambda (data) (push data events))
+              :end (lambda (trailers) (push trailers events)))))
+    (ensure-equal "x" (octets-as-string (http-kit/http2:read-http2-stream-chunk io)))
+    (ensure-equal :end (http-kit/http2:read-http2-stream-chunk io))
+    (http-kit/http2:write-http2-stream-headers io)
+    (http-kit/http2:write-http2-stream-data io :data)
+    (http-kit/http2:end-http2-stream io :trailers :trailers)
+    (ensure-equal (list :trailers :data (list 200 nil)) events)))
+
+#+sbcl
+(deftest http2-server-empty-data-sends-no-window-update
+  (let* ((input (concatenate-octets (h2-preface) (h2-frame 4 0 0 (octets))
+                 (stream-request-headers-block) (h2-frame 0 1 1 (octets))))
+         (stream (make-instance (quote binary-session-stream) :input input)))
+    (http-kit/http2:serve-http2-session stream
+      (lambda (request) (declare (ignore request)) (make-http-response :status 204)) :close-stream nil)
+    (ensure-equal 0 (count 8 (server-output-frames (binary-session-output stream))
+                           :key (function http-kit/http2::%h2-frame-type)))))

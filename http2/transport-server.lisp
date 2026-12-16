@@ -1322,9 +1322,9 @@ values.
                                     (length body))
                               (when (and on-body-chunk (plusp (length body)))
                                 (funcall on-body-chunk state body))
-                              (%h2-send-window-update writer 0 frame-length)
-                              (%h2-send-window-update writer stream-id
-                                                       frame-length)
+                              (when (plusp frame-length)
+                                (%h2-send-window-update writer 0 frame-length)
+                                (%h2-send-window-update writer stream-id frame-length))
                               (incf receive-connection-window frame-length)
                               (incf (%h2-server-stream-receive-window state)
                                     frame-length)
