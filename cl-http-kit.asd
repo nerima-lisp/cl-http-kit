@@ -76,7 +76,8 @@
                (:file "transport-read-response")
                (:file "transport-connection")
                (:file "transport-manager")
-               (:file "transport-server")))
+               (:file "transport-server")
+               (:file "server-body-queue")))
 
 (asdf:defsystem "cl-http-kit/client"
   :description "The high-level HTTP client policies and request orchestration layer."
@@ -207,6 +208,7 @@
                (:file "tests-http2-failure-boundaries")
                (:file "tests-http2-manager")
                (:file "tests-http2-server")
+               (:file "tests-http2-server-queue")
                (:file "tests-http2-coverage-boundaries")
                (:file "tests-http2-public-contract-boundaries")
                (:file "tests-hpack-boundaries")

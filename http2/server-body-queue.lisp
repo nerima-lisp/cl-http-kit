@@ -1,0 +1,57 @@
+(in-package #:http-kit/http2)
+
+#+sbcl
+(defstruct (%h2-server-body-queue
+             (:constructor %make-h2-server-body-queue (credit-function &optional (wait-function (function sb-thread:condition-wait)))))
+  (lock (sb-thread:make-mutex :name "HTTP/2 server body"))
+  (ready (sb-thread:make-waitqueue :name "HTTP/2 server body ready"))
+  (chunks nil)
+  (tail nil)
+  (buffered 0)
+  (ended-p nil)
+  credit-function
+  wait-function)
+
+#+sbcl
+(defun %h2-server-body-queue-push (queue chunk)
+  (sb-thread:with-mutex ((%h2-server-body-queue-lock queue))
+    (when (or (%h2-server-body-queue-ended-p queue)
+              (> (+ (%h2-server-body-queue-buffered queue) (length chunk))
+                 +http2-default-window-size+))
+      (%h2-server-error "HTTP/2 request body exceeds its receive window" queue))
+    (let ((cell (list chunk)))
+      (if (%h2-server-body-queue-tail queue)
+          (setf (cdr (%h2-server-body-queue-tail queue)) cell)
+          (setf (%h2-server-body-queue-chunks queue) cell))
+      (setf (%h2-server-body-queue-tail queue) cell)
+      (incf (%h2-server-body-queue-buffered queue) (length chunk))
+      (sb-thread:condition-notify (%h2-server-body-queue-ready queue))))
+  nil)
+
+#+sbcl
+(defun %h2-server-body-queue-end (queue)
+  (sb-thread:with-mutex ((%h2-server-body-queue-lock queue))
+    (setf (%h2-server-body-queue-ended-p queue) t)
+    (sb-thread:condition-broadcast (%h2-server-body-queue-ready queue)))
+  nil)
+
+#+sbcl
+(defun %h2-server-body-queue-read (queue)
+  (let ((chunk
+          (sb-thread:with-mutex ((%h2-server-body-queue-lock queue))
+            (loop until (or (%h2-server-body-queue-chunks queue)
+                            (%h2-server-body-queue-ended-p queue))
+                  do (funcall (%h2-server-body-queue-wait-function queue)
+                      (%h2-server-body-queue-ready queue)
+                      (%h2-server-body-queue-lock queue)))
+            (when (%h2-server-body-queue-chunks queue)
+              (let ((value (pop (%h2-server-body-queue-chunks queue))))
+                (unless (%h2-server-body-queue-chunks queue)
+                  (setf (%h2-server-body-queue-tail queue) nil))
+                (decf (%h2-server-body-queue-buffered queue) (length value))
+                value)))))
+    (if chunk
+        (progn
+          (funcall (%h2-server-body-queue-credit-function queue) (length chunk))
+          chunk)
+        :end)))
