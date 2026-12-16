@@ -2021,6 +2021,11 @@
              (ensure-false client-error)
              (ensure-equal server stop-result)
              (ensure-equal 1 store-creations)
+             (sb-thread:with-mutex ((http-kit::http-server-lock server))
+               (loop until (eq :stopped (http-kit::http-server-state server))
+                     do (ensure-true (sb-thread:condition-wait
+                                      (http-kit::http-server-waitqueue server)
+                                      (http-kit::http-server-lock server) :timeout 5))))
              (ensure-equal :stopped (http-kit::http-server-state server))
              (signals error
                (cl-tls-kit:rotate-tls13-server-ticket-key-store store)))
