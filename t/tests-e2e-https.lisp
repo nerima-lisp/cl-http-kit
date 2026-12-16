@@ -407,20 +407,18 @@
                                       :trust-anchors (list trust-anchor))
                                      transport (http-request-uri request)
                                      :timeout 5))
-           (progn
-             (close tls-stream)
-             (ensure-false (open-stream-p transport))
-             ;; A concurrent shutdown is safe only if closing the TLS stream
-             ;; forgets the transport socket before releasing its descriptor.
-             (ensure-false (http-kit/network::%network-stream-socket transport))
-             (setf fresh (open-http-tcp-stream
-                          (make-http-request
-                           :method "GET"
-                           :uri (format nil "http://127.0.0.1:~D/"
-                                        (http-network-listener-port listener)))
-                          :timeout 5)
-                   fresh-peer (accept-http-tcp-stream listener :timeout 5)))
-
+           (close tls-stream)
+           (ensure-false (open-stream-p transport))
+           ;; A concurrent shutdown is safe only if closing the TLS stream
+           ;; forgets the transport socket before releasing its descriptor.
+           (ensure-false (http-kit/network::%network-stream-socket transport))
+           (setf fresh (open-http-tcp-stream
+                        (make-http-request
+                         :method "GET"
+                         :uri (format nil "http://127.0.0.1:~D/"
+                                      (http-network-listener-port listener)))
+                        :timeout 5)
+                 fresh-peer (accept-http-tcp-stream listener :timeout 5))
            (ensure-false (shutdown-http-tcp-stream tls-stream))
            (write-sequence (ascii "ping") fresh)
            (finish-output fresh)
