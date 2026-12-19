@@ -1,6 +1,6 @@
 (in-package #:http-kit/http2)
 
-(defstruct http2-stream-io reader headers data end reset (bytes-read 0))
+(defstruct http2-stream-io reader headers data end reset (cancelled (lambda () nil)) (bytes-read 0))
 
 (defun read-http2-stream-chunk (stream &key max-body-bytes)
   (unless (or (null max-body-bytes) (and (integerp max-body-bytes) (not (minusp max-body-bytes))))
@@ -11,8 +11,11 @@
       (http-kit::%check-limit :body (http2-stream-io-bytes-read stream) max-body-bytes :operation :http2-server))
     chunk))
 
-(defun write-http2-stream-headers (stream &key (status 200) headers)
-  (funcall (http2-stream-io-headers stream) status headers))
+(defun write-http2-stream-headers (stream &key (status 200) headers end-stream-p)
+  (funcall (http2-stream-io-headers stream) status headers end-stream-p))
+
+(defun http2-stream-cancelled-p (stream)
+  (funcall (http2-stream-io-cancelled stream)))
 
 (defun write-http2-stream-data (stream data)
   (funcall (http2-stream-io-data stream) data))
@@ -56,7 +59,8 @@
 #+sbcl
 (defun %h2-server-body-queue-end (queue &optional (reason t))
   (sb-thread:with-mutex ((%h2-server-body-queue-lock queue))
-    (setf (%h2-server-body-queue-ended-p queue) reason)
+    (unless (and (eq reason t) (typep (%h2-server-body-queue-ended-p queue) (quote error)))
+      (setf (%h2-server-body-queue-ended-p queue) reason))
     (sb-thread:condition-broadcast (%h2-server-body-queue-ready queue)))
   nil)
 

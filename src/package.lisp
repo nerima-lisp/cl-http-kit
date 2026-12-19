@@ -106,7 +106,7 @@
    #:http-header-value
    #:http-header-present-p
    ;; Message values
-   #:http-request
+   #:current-http-peer #:http-request
    #:http-request-p
    #:make-http-request
    #:http-request-protocol-version
@@ -192,7 +192,7 @@
    #:http-unsupported-feature-name
    #:make-http-server
    #:start-http-server
-   #:stop-http-server
+   #:stop-http-server-listener #:stop-http-server
    #:http-server
    #:http-server-p
    #:http-server-port

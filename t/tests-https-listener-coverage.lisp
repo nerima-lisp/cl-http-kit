@@ -1,4 +1,79 @@
 (in-package #:http-kit/test)
+
+#+sbcl
+(deftest http-server-stop-listener-boundaries
+  (signals http-server-error (stop-http-server-listener nil))
+  (let ((server (http-kit::%make-http-server :graceful-timeout 0.05)))
+    (ensure-equal server (stop-http-server-listener server))
+    (setf (http-kit::http-server-state server) :starting)
+    (signals http-server-error (stop-http-server-listener server))
+    (setf (http-kit::http-server-state server) :running)
+    (ensure-equal server (stop-http-server-listener server))
+    (ensure-false (http-kit::%http-server-shutdown-p server)))
+  (let* ((release (sb-thread:make-semaphore))
+         (worker (sb-thread:make-thread (lambda () (sb-thread:wait-on-semaphore release :timeout 5))))
+         (server (http-kit::%make-http-server :state :running :graceful-timeout 0.05 :supervisor worker)))
+    (unwind-protect
+         (let ((condition (handler-case (progn (stop-http-server-listener server) nil)
+                            (http-server-error (caught) caught))))
+           (ensure-equal :listener-stop-failed (http-server-error-reason-code condition)))
+      (sb-thread:signal-semaphore release)
+      (sb-thread:join-thread worker))))
+
+#+sbcl
+(deftest http-server-stop-listener-from-start-callback
+  (let* ((finished (sb-thread:make-semaphore)) (server nil)
+         (callback (lambda (event)
+                     (when (eq (getf event :type) :listener-started)
+                       (stop-http-server-listener server)
+                       (sb-thread:signal-semaphore finished)))))
+    (setf server (make-http-server :transport :h2c :host "127.0.0.1" :port 0
+                                   :handler (lambda (request) (declare (ignore request)) (make-http-response :status 204))
+                                   :on-event callback))
+    (unwind-protect
+         (progn
+           (start-http-server server)
+           (ensure-true (sb-thread:wait-on-semaphore finished :timeout 5))
+           (ensure-false (http-kit::http-server-listener server))
+           (ensure-false (http-kit::%http-server-shutdown-p server)))
+      (stop-http-server server :graceful-timeout 2))))
+
+#+sbcl
+(deftest http-server-peer-context-is-per-connection
+  (ensure-equal (list nil nil) (multiple-value-list (http-kit:current-http-peer)))
+  (%with-https-listener-test-stubs (context)
+    (dolist (mode (list :http1 :http2 :stream))
+      (let* ((entered (sb-thread:make-semaphore :count 0))
+             (release (sb-thread:make-semaphore :count 0))
+             (callback (lambda (&rest ignored)
+                         (declare (ignore ignored))
+                         (sb-thread:signal-semaphore entered)
+                         (sb-thread:wait-on-semaphore release :timeout 5)
+                         (multiple-value-list (http-kit:current-http-peer))))
+             (server (http-kit::%make-http-server
+                      :max-body-bytes 1024 :handler (unless (eq mode :stream) callback)
+                      :stream-handler (when (eq mode :stream) callback))))
+        (setf (%https-listener-test-context-session-action context)
+              (lambda (protocol stream handler options)
+                (declare (ignore protocol stream))
+                (if (eq mode :stream)
+                    (funcall (getf options :stream-handler) nil nil)
+                    (funcall handler nil))))
+        (let ((threads
+                (loop for address in (list "192.0.2.1" "192.0.2.2")
+                      for port in (list 1001 1002)
+                      collect (let ((connection (http-kit::%make-http-server-connection
+                                                :peer-address address :peer-port port)))
+                                (sb-thread:make-thread
+                                 (lambda ()
+                                   (http-kit::%http-server-serve-session
+                                    server connection (make-string-input-stream "")
+                                    (if (eq mode :http1) :http1 :http2) (list nil))))))))
+          (ensure-true (sb-thread:wait-on-semaphore entered :timeout 5))
+          (ensure-true (sb-thread:wait-on-semaphore entered :timeout 5))
+          (sb-thread:signal-semaphore release 2)
+          (ensure-equal (list (list "192.0.2.1" 1001) (list "192.0.2.2" 1002))
+                        (mapcar (function sb-thread:join-thread) threads)))))))
 #+sbcl
 (progn
   (defun %https-listener-test-call-with-function-stubs (bindings thunk)

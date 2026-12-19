@@ -43,7 +43,7 @@
   (state :created)
   shutdown-p
   stop-deadline
-  start-token
+  start-token listener-stopped-p
   listener
   supervisor
   shutdown-coordinator
@@ -590,7 +590,8 @@
 
 (defun %http-server-running-p (server)
   (%with-http-server-lock (server)
-    (eq (http-server-state server) :running)))
+    (and (eq (http-server-state server) :running)
+         (not (http-server-listener-stopped-p server)))))
 
 (defun %http-server-release-handshake (server connection)
   (%with-http-server-lock (server)
@@ -643,6 +644,7 @@
     (%with-http-server-lock (server)
       (cond
         ((not (and (eq (http-server-state server) :running)
+                   (not (http-server-listener-stopped-p server))
                    (eq listener (http-server-listener server))))
          (setf rejection :server-stopping))
         ((>= (http-server-connection-count server)
@@ -736,8 +738,9 @@
 
 (defun %http-server-serve-session
     (server connection stream protocol reported-p)
-  (let ((on-error (%http-server-session-error-callback
-                   server connection protocol reported-p))
+  (let ((*http-peer-address* (%http-server-connection-peer-address connection))
+        (*http-peer-port* (%http-server-connection-peer-port connection))
+        (on-error (%http-server-session-error-callback server connection protocol reported-p))
         (shutdown-p (lambda () (%http-server-shutdown-p server)))
         (reserve-body-bytes
           (lambda (amount)
@@ -1004,29 +1007,34 @@
     nil))
 
 (defun %http-server-supervisor-exited (server)
-  (let ((unexpected-p nil)
-        (shutdown-p nil))
+  (let ((unexpected-p nil) (shutdown-p nil) (listener nil) (close-listener-p nil))
     (%with-http-server-lock (server)
-      (when (eq (http-server-supervisor server)
-                sb-thread:*current-thread*)
-        (setf (http-server-supervisor server) nil))
-      (when (eq (http-server-state server) :running)
+      (if (http-server-listener-stopped-p server)
+          (setf listener (http-server-listener server)
+                (http-server-listener server) nil
+                close-listener-p t)
+          (when (eq (http-server-supervisor server) sb-thread:*current-thread*)
+            (setf (http-server-supervisor server) nil)))
+      (when (and (eq (http-server-state server) :running)
+                 (not (http-server-listener-stopped-p server)))
         (setf (http-server-state server) :failed
               (http-server-shutdown-p server) t
               unexpected-p t)
         (unless (http-server-failure-value server)
           (setf (http-server-failure-value server)
-                (make-condition 'http-server-error
-                                :reason-code :server-failed
-                                :phase :supervisor)))
+                (make-condition (quote http-server-error)
+                                :reason-code :server-failed :phase :supervisor)))
         (unless (http-server-stop-deadline server)
           (setf (http-server-stop-deadline server)
-                (+ (%http-server-now)
-                   (http-server-graceful-timeout server)))))
-      (setf shutdown-p
-            (and (http-server-shutdown-p server)
-                 (member (http-server-state server) (quote (:stopping :failed)))))
+                (+ (%http-server-now) (http-server-graceful-timeout server)))))
+      (setf shutdown-p (and (http-server-shutdown-p server)
+                            (member (http-server-state server) (quote (:stopping :failed)))))
       (%http-server-broadcast server))
+    (when close-listener-p
+      (%http-server-close-listener-object listener)
+      (%with-http-server-lock (server)
+        (setf (http-server-supervisor server) nil)
+        (%http-server-broadcast server)))
     (when (or unexpected-p shutdown-p)
       (%http-server-ensure-shutdown-coordinator server))
     nil))
@@ -1267,7 +1275,7 @@
                                     :reason-code :server-failed
                                     :phase :startup))))
         (otherwise
-         (setf (http-server-state server) :starting
+         (setf (http-server-state server) :starting (http-server-listener-stopped-p server) nil
                (http-server-shutdown-p server) nil
                (http-server-stop-deadline server) nil
                (http-server-start-token server) start-token
@@ -1331,6 +1339,36 @@
               (http-server-callback-error (callback-condition)
                 (%http-server-mark-failed server callback-condition))))))
       server)))
+
+#+sbcl
+(defun stop-http-server-listener (server)
+  (unless (http-server-p server)
+    (%http-server-configuration-error :invalid-server))
+  (let ((supervisor nil) (listener nil))
+    (%with-http-server-lock (server)
+      (case (http-server-state server)
+        (:running
+         (setf (http-server-listener-stopped-p server) t
+               supervisor (http-server-supervisor server))
+         (when (or (null supervisor) (eq supervisor sb-thread:*current-thread*))
+           (setf listener (http-server-listener server)
+                 (http-server-listener server) nil)))
+        ((:created :stopped) (return-from stop-http-server-listener server))
+        (otherwise (error (quote http-server-error) :reason-code :server-not-running :phase :shutdown))))
+    (%http-server-close-listener-object listener)
+    (when (and supervisor (not (eq supervisor sb-thread:*current-thread*)))
+      (%http-server-wake-listener server)
+      (multiple-value-bind (result status)
+          (sb-thread:join-thread supervisor :timeout (http-server-graceful-timeout server) :default nil)
+        (declare (ignore result))
+        (when (member status (quote (:timeout :abort)))
+          (error (quote http-server-error) :reason-code :listener-stop-failed :phase :shutdown))))
+    server))
+
+#-sbcl
+(defun stop-http-server-listener (server)
+  (unless (http-server-p server) (%http-server-configuration-error :invalid-server))
+  (%http-server-configuration-error :unsupported-platform))
 
 (defun %http-server-positive-stop-timeout (server supplied-p value)
   (if supplied-p
