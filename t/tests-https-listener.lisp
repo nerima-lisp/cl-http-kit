@@ -1211,7 +1211,7 @@
   (defun %https-listener-stream-write-client-hello-and-stall (stream bytes)
     (let* ((transport (%https-listener-client-stream-transport stream))
            (record-end (+ 5 (ash (aref bytes 3) 8) (aref bytes 4))))
-      (write-sequence bytes transport :end record-end)
+      (write-sequence bytes transport :end (1- record-end))
       (incf (%https-listener-client-stream-record-count stream))
       (finish-output transport)
       (let ((lock (%https-listener-client-stream-lock stream))
@@ -1249,8 +1249,7 @@
             (sb-thread:release-mutex lock)))
         (when timed-out-p
           (error "Timed out waiting to release the TLS client stream.")))
-      (when (< record-end (length bytes))
-        (write-sequence bytes transport :start record-end))))
+      (write-sequence bytes transport :start (1- record-end))))
 
   (defmethod sb-gray:stream-write-sequence
       ((stream %https-listener-client-stream) sequence &optional (start 0) end)
