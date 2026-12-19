@@ -31,7 +31,7 @@
   headers-complete-p
   end-stream-p
   reset-p
-  reset-condition
+  reset-condition peer-reset-condition
   handler-running-p
   responded-p
   send-window
@@ -936,7 +936,8 @@ values.
                                 :operation :http2-server :detail stream-id
                                 :http2-error-code (%h2-u32 payload 0))))
     (setf (%h2-server-stream-reset-p state) t
-          (%h2-server-stream-reset-condition state) reason)
+          (%h2-server-stream-reset-condition state) reason
+          (%h2-server-stream-peer-reset-condition state) reason)
     (when (%h2-server-stream-queue state)
       (%h2-server-body-queue-end (%h2-server-stream-queue state) reason)))
   (if (and current-request
@@ -1293,6 +1294,10 @@ values.
   (lambda (amount) (sb-thread:with-recursive-lock (session-lock) (unless session-closed-p (%h2-server-return-stream-credit state amount writer))))))
  (phase :initial)
 (io (make-http2-stream-io
+ :cancelled (lambda ()
+  (sb-thread:with-recursive-lock (session-lock)
+    (let ((reason (%h2-server-stream-peer-reset-condition state)))
+      (values (not (null (or reason session-closed-p (and shutdown-p (funcall shutdown-p))))) reason))))
  :reader (lambda () (%h2-server-body-queue-read queue))
  :headers (lambda (status headers end-stream-p)
   (sb-thread:with-recursive-lock (session-lock)

@@ -61,7 +61,7 @@
    #:serve-http2-session #:clear-http2-connection-manager
    #:http2-stream-io
    #:http2-stream-io-p
-   #:read-http2-stream-chunk
+   #:http2-stream-cancelled-p #:read-http2-stream-chunk
    #:write-http2-stream-headers
    #:write-http2-stream-data
    #:end-http2-stream

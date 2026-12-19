@@ -1,6 +1,10 @@
 (in-package #:http-kit/test)
 
 #+sbcl
+(deftest http2-stream-io-default-not-cancelled
+  (ensure-false (http-kit/http2:http2-stream-cancelled-p (http-kit/http2::make-http2-stream-io))))
+
+#+sbcl
 (deftest http2-server-body-queue-accepts-exact-capacity
   (let* ((queue (http-kit/http2::%make-h2-server-body-queue (lambda (amount) (declare (ignore amount)))))
          (chunk (make-array 65535 :element-type (quote (unsigned-byte 8)) :initial-element 65)))

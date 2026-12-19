@@ -1,6 +1,6 @@
 (in-package #:http-kit/http2)
 
-(defstruct http2-stream-io reader headers data end reset (bytes-read 0))
+(defstruct http2-stream-io reader headers data end reset (cancelled (lambda () nil)) (bytes-read 0))
 
 (defun read-http2-stream-chunk (stream &key max-body-bytes)
   (unless (or (null max-body-bytes) (and (integerp max-body-bytes) (not (minusp max-body-bytes))))
@@ -13,6 +13,9 @@
 
 (defun write-http2-stream-headers (stream &key (status 200) headers end-stream-p)
   (funcall (http2-stream-io-headers stream) status headers end-stream-p))
+
+(defun http2-stream-cancelled-p (stream)
+  (funcall (http2-stream-io-cancelled stream)))
 
 (defun write-http2-stream-data (stream data)
   (funcall (http2-stream-io-data stream) data))
