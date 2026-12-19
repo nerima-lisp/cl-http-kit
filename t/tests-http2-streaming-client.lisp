@@ -348,9 +348,9 @@
 
 (deftest http2-client-stream-batched-credit-accounting
   (let* ((wire (make-instance 'credit-fed-stream))
-         (connection (http-kit/http2:make-http2-connection :stream wire :max-frame-size 1048576))
+         (connection (http-kit/http2:make-http2-connection :stream wire))
          (received 0)
-         (chunk (make-array 1048576 :element-type '(unsigned-byte 8) :initial-element 65)))
+         (chunk (make-array 16384 :element-type '(unsigned-byte 8) :initial-element 65)))
     (unwind-protect
          (progn
            (fed-session-feed wire (concatenate-octets
@@ -360,12 +360,10 @@
                             (make-http-request :method "POST" :uri (parse-http-uri "http://localhost/"))))
                   (entry (http-kit/http2::http2-client-stream-entry stream)))
              (ensure-equal 200 (http-kit/http2:read-http2-client-stream-headers stream))
-             (let ((frame (h2-frame 0 0 1 chunk)))
-               (dotimes (index 17)
-                 (fed-session-feed wire frame)
-                 (incf received (length (http-kit/http2:read-http2-client-stream-chunk stream))))
-               (fed-session-feed wire (h2-frame 0 0 1 (subseq chunk 0 123)))
-               (incf received (length (http-kit/http2:read-http2-client-stream-chunk stream))))
+             (dotimes (index 1089)
+               (let ((payload (if (= index 1088) (subseq chunk 0 123) chunk)))
+                 (fed-session-feed wire (h2-frame 0 0 1 payload))
+                 (incf received (length (http-kit/http2:read-http2-client-stream-chunk stream)))))
              (let ((connection-credit 0) (stream-credit 0))
                (dolist (frame (server-output-frames (subseq (fed-session-output-snapshot wire) 24)))
                  (when (= 8 (http-kit/http2::%h2-frame-type frame))
