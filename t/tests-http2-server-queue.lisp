@@ -113,7 +113,7 @@
   (let* ((events nil) (chunks (list (ascii "x") :end))
          (io (http-kit/http2::make-http2-stream-io
               :reader (lambda () (pop chunks))
-              :headers (lambda (status headers) (push (list status headers) events))
+              :headers (lambda (status headers end-stream-p) (push (list status headers end-stream-p) events))
               :data (lambda (data) (push data events))
               :end (lambda (trailers) (push trailers events)))))
     (ensure-equal "x" (octets-as-string (http-kit/http2:read-http2-stream-chunk io)))
@@ -121,5 +121,5 @@
     (http-kit/http2:write-http2-stream-headers io)
     (http-kit/http2:write-http2-stream-data io :data)
     (http-kit/http2:end-http2-stream io :trailers :trailers)
-    (ensure-equal (list :trailers :data (list 200 nil)) events)))
+    (ensure-equal (list :trailers :data (list 200 nil nil)) events)))
 

@@ -1,6 +1,44 @@
 (in-package #:http-kit/test)
 
 #+sbcl
+(deftest http2-stream-handler-headers-end-stream
+  (dolist (request-ended-p (list t nil))
+    (let ((stream (make-instance (quote fed-session-stream)))
+          (finished (sb-thread:make-semaphore))
+          (errors 0))
+      (multiple-value-bind (thread outcome)
+          (start-streaming-session
+           stream (lambda (request io)
+                    (declare (ignore request))
+                    (http-kit/http2:write-http2-stream-headers
+                     io :status 200 :headers (list (cons "grpc-status" "12")) :end-stream-p t)
+                    (dolist (operation (list (lambda () (http-kit/http2:end-http2-stream io))
+                                             (lambda () (http-kit/http2:write-http2-stream-data io (ascii "late")))
+                                             (lambda () (http-kit/http2:write-http2-stream-headers io))))
+                      (handler-case (funcall operation)
+                        (http-protocol-error () (incf errors))))
+                    (sb-thread:signal-semaphore finished)))
+        (unwind-protect
+             (progn
+               (fed-session-feed stream (concatenate-octets
+                                         (h2-preface) (h2-frame 4 0 0 (octets))
+                                         (stream-request-headers-block request-ended-p)))
+               (ensure-true (sb-thread:wait-on-semaphore finished :timeout 5))
+               (ensure-equal 3 errors)
+               (let* ((frames (server-output-frames (fed-session-output-snapshot stream)))
+                      (headers (remove-if-not (lambda (frame)
+                                                (and (= 1 (http-kit/http2::%h2-frame-type frame))
+                                                     (= 1 (http-kit/http2::%h2-frame-stream-id frame)))) frames)))
+                 (ensure-equal 1 (length headers))
+                 (ensure-true (logbitp 0 (http-kit/http2::%h2-frame-flags (first headers))))
+                 (ensure-equal 0 (streaming-output-count stream 0 1))
+                 (ensure-equal (if request-ended-p 0 1) (streaming-output-count stream 3 1)))
+               (fed-session-close-input stream)
+               (sb-thread:join-thread thread)
+               (ensure-equal :eof (second outcome)))
+          (fed-session-close-input stream))))))
+
+#+sbcl
 (deftest http2-stream-handler-bidirectional-tls-chunks
   (let* ((material (%tls-server-test-material))
          (client-raw (make-instance (quote streaming-tls-pipe)))

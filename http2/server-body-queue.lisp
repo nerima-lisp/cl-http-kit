@@ -11,8 +11,8 @@
       (http-kit::%check-limit :body (http2-stream-io-bytes-read stream) max-body-bytes :operation :http2-server))
     chunk))
 
-(defun write-http2-stream-headers (stream &key (status 200) headers)
-  (funcall (http2-stream-io-headers stream) status headers))
+(defun write-http2-stream-headers (stream &key (status 200) headers end-stream-p)
+  (funcall (http2-stream-io-headers stream) status headers end-stream-p))
 
 (defun write-http2-stream-data (stream data)
   (funcall (http2-stream-io-data stream) data))
