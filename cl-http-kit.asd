@@ -236,6 +236,7 @@
                (:file "tests-client-p6")
                (:file "tests-runtime-coverage-boundaries")
                (:file "tests-network")
+               (:file "tests-network-h2c-server")
                (:file "tests-static")
                (:file "tests-static-invalid")
                (:file "tests-static-coverage")

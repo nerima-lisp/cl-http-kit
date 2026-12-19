@@ -607,6 +607,48 @@
                      (h2-frame 1 4 1 uppercase-headers))))
        (make-http-request :method "GET" :uri "https://127.0.0.1/")))))
 
+(deftest http2-no-body-response-data-boundaries
+  (dolist (case '(("GET" 204) ("GET" 304) ("HEAD" 200)))
+    (destructuring-bind (method status) case
+      (dolist (payload (list (octets) (octets 1)))
+        (dolist (padded-p '(nil t))
+          (let* ((data (if padded-p
+                           (concatenate-octets (octets 1) payload (octets 0))
+                           payload))
+                 (input (concatenate-octets
+                         (h2-frame 4 0 0 (octets))
+                         (h2-frame 1 4 1
+                                   (h2-header-block
+                                    (cons ":status" (princ-to-string status))))
+                         (h2-frame 0 (if padded-p 9 1) 1 data)))
+                 (request (make-http-request :method method
+                                             :uri "https://127.0.0.1/")))
+            (flet ((check-response (response)
+                     (ensure-equal status (http-response-status response))
+                     (ensure-equal (octets) (http-response-body response))))
+              (dolist (shared-p '(nil t))
+                (flet ((read-response ()
+                         (if shared-p
+                             (let* ((stream (make-instance 'binary-session-stream
+                                                           :input input))
+                                    (connection
+                                      (http-kit/http2:make-http2-connection
+                                       :stream stream
+                                       :close-stream (lambda (s) (declare (ignore s))))))
+                               (unwind-protect
+                                    (http-kit/http2:send-http2-request-over-connection
+                                     connection request)
+                                 (http-kit/http2:close-http2-connection connection)))
+                             (http-kit/http2:send-http2-request
+                              (http-kit/http2:make-http2-client
+                               :exchange (lambda (request wire &key timeout deadline)
+                                           (declare (ignore request wire timeout deadline))
+                                           input))
+                              request))))
+                  (if (zerop (length payload))
+                      (check-response (read-response))
+                      (signals http-protocol-error (read-response))))))))))))
+
 (deftest http2-304-response-has-no-body
   (let ((not-modified-headers
           (apply #'h2-header-block (list (cons ":status" "304")

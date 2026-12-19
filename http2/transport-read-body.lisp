@@ -142,8 +142,7 @@ Content-Length without rescanning a non-collecting response body."
            :message "HTTP/2 DATA arrived before final response HEADERS."
            :operation :http2-read
            :detail :data-before-headers))
-  (when (%h2-no-body-response-p request-method status)
-    (error 'http-kit:http-protocol-error
+  (when (and (%h2-no-body-response-p request-method status) (plusp (length (%h2-data-payload frame)))) (error 'http-kit:http-protocol-error
            :message "This HTTP/2 response cannot carry DATA."
            :operation :http2-read
            :detail (list request-method status)))
