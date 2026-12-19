@@ -16,7 +16,7 @@
 
 (defvar *http-server-clock-function* #'http-kit::%monotonic-time)
 
-(defstruct (http-server (:constructor %make-http-server)) stream-handler host
+(defstruct (http-server (:constructor %make-http-server)) stream-handler (transport :https) host
   port
   handler
   certificate-chain
@@ -325,7 +325,7 @@
       (max-connections 128)
       (max-handshakes 32)
       (max-concurrent-streams 100)
-      (handshake-timeout 10)
+      (handshake-timeout 10 handshake-timeout-supplied-p)
       (request-timeout 30)
       (idle-timeout 60)
       (graceful-timeout 30)
@@ -336,15 +336,17 @@
        (max (* 64 1024 1024)
             (* 2 (if (integerp max-body-bytes) max-body-bytes 0))))
       on-event on-error)
-  (unless (eq transport :https)
+  (unless (member transport '(:https :h2c))
     (%http-server-configuration-error :unsupported-transport))
   (unless (and (stringp host) (plusp (length host)))
     (%http-server-configuration-error :invalid-host))
   (unless (and (integerp port) (<= 0 port 65535))
     (%http-server-configuration-error :invalid-port))
   (unless (or (and (functionp handler) (null stream-handler)) (and (null handler) (functionp stream-handler))) (%http-server-configuration-error :invalid-handler))
-  (unless (and (consp certificate-chain) private-key)
+  (when (and (eq transport :https) (not (and (consp certificate-chain) private-key)))
     (%http-server-configuration-error :missing-tls-credentials))
+  (when (and (eq transport :h2c) (or certificate-chain private-key ticket-key-store handshake-timeout-supplied-p))
+    (%http-server-configuration-error :unexpected-tls-credentials))
   (unless (or (null on-event) (functionp on-event))
     (%http-server-configuration-error :invalid-event-callback))
   (unless (or (null on-error) (functionp on-error))
@@ -368,16 +370,18 @@
              (not (cl-tls-kit:tls13-server-ticket-key-store-p
                    ticket-key-store)))
     (%http-server-configuration-error :invalid-ticket-key-store))
-  (let* ((owned-p (null ticket-key-store))
-         (store (or ticket-key-store (%http-server-new-ticket-key-store)))
+  (let* ((owned-p (and (eq transport :https) (null ticket-key-store)))
+         (store (when (eq transport :https)
+                  (or ticket-key-store (%http-server-new-ticket-key-store))))
          (wrapper nil)
          (server nil))
     (unwind-protect
          (progn
-           (setf wrapper
-                 (%http-server-make-tls-wrapper certificate-chain private-key store stream-handler))
+           (when (eq transport :https)
+             (setf wrapper
+                   (%http-server-make-tls-wrapper certificate-chain private-key store stream-handler)))
            (setf server
-                 (%make-http-server :stream-handler stream-handler :host host
+                 (%make-http-server :stream-handler stream-handler :transport transport :host host
                   :port port
                   :handler handler
                   :certificate-chain certificate-chain
@@ -385,8 +389,8 @@
                   :ticket-key-store store
                   :ticket-key-store-owned-p owned-p
                   :ticket-key-rotation-deadline
-                  (+ (%http-server-now)
-                     +http-server-ticket-key-rotation-interval+)
+                  (when (eq transport :https) (+ (%http-server-now)
+                                   +http-server-ticket-key-rotation-interval+))
                   :tls-wrapper wrapper
                   :max-connections max-connections
                   :max-handshakes max-handshakes
@@ -482,7 +486,7 @@
      (cond
        ((member reason-code
                 '(:invalid-server :unsupported-transport :invalid-host
-                  :invalid-port :invalid-handler :missing-tls-credentials
+                  :invalid-port :invalid-handler :missing-tls-credentials :unexpected-tls-credentials
                   :invalid-event-callback :invalid-error-callback :invalid-limit
                   :invalid-handshake-limit :invalid-timeout
                   :ticket-key-store-unavailable
@@ -791,31 +795,36 @@
     (unwind-protect
          (handler-case
              (progn
-               (setf tls-stream
-                     (%http-server-open-tls-stream server connection raw-stream))
-               (unless (%http-server-set-tls-stream server connection tls-stream)
-                 (return-from %http-server-run-connection nil))
-               (%http-server-release-handshake server connection)
-               (setf phase :alpn)
-               (let ((alpn
-                       (http-kit/tls:http-tls-selected-alpn-protocol tls-stream)))
-                 (setf protocol
-                       (cond ((and (stringp alpn) (string= alpn "h2")) :http2)
-                             ((and (null (http-server-stream-handler server)) (stringp alpn) (string= alpn "http/1.1"))
-                              :http1)))
-                 (unless protocol
-                   (error 'http-server-error
-                          :reason-code :unsupported-alpn
-                          :phase :alpn)))
-               (%http-server-emit-event
-                server
-                (list :type :alpn-selected
-                      :phase :alpn
-                      :protocol protocol
-                      :peer-address
-                      (%http-server-connection-peer-address connection)
-                      :peer-port
-                      (%http-server-connection-peer-port connection)))
+               (if (eq (http-server-transport server) :h2c)
+                   (progn
+                     (setf tls-stream raw-stream protocol :http2)
+                     (%http-server-release-handshake server connection))
+                   (progn
+                     (setf tls-stream
+                           (%http-server-open-tls-stream server connection raw-stream))
+                     (unless (%http-server-set-tls-stream server connection tls-stream)
+                       (return-from %http-server-run-connection nil))
+                     (%http-server-release-handshake server connection)
+                     (setf phase :alpn)
+                     (let ((alpn
+                             (http-kit/tls:http-tls-selected-alpn-protocol tls-stream)))
+                       (setf protocol
+                             (cond ((and (stringp alpn) (string= alpn "h2")) :http2)
+                                   ((and (null (http-server-stream-handler server)) (stringp alpn) (string= alpn "http/1.1"))
+                                    :http1)))
+                       (unless protocol
+                         (error 'http-server-error
+                                :reason-code :unsupported-alpn
+                                :phase :alpn)))
+                     (%http-server-emit-event
+                      server
+                      (list :type :alpn-selected
+                            :phase :alpn
+                            :protocol protocol
+                            :peer-address
+                            (%http-server-connection-peer-address connection)
+                            :peer-port
+                            (%http-server-connection-peer-port connection)))))
                (setf phase :session)
                (multiple-value-bind (request-count termination)
                    (%http-server-serve-session

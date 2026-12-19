@@ -2575,9 +2575,7 @@ CONTINUATION frames must still be consumed contiguously from that queue."
                                                   :message "HTTP/2 DATA arrived before final response HEADERS."
                                                   :operation :http2-read
                                                   :detail :data-before-headers))
-                                         (when (%h2-no-body-response-p
-                                                request-method
-                                                (%h2-batch-entry-status entry))
+                                         (when (and (%h2-no-body-response-p request-method (%h2-batch-entry-status entry)) (plusp (length payload)))
                                            (error 'http-kit:http-protocol-error
                                                   :message "This HTTP/2 response cannot carry DATA."
                                                   :operation :http2-read

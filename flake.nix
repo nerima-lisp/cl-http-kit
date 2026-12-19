@@ -697,7 +697,7 @@
                 export SBCL_HOME="${pkgs.sbcl}/lib/sbcl"
                 export CL_SOURCE_REGISTRY="$PWD//:${sourceRegistry}"
                 test_command=(
-                  sbcl --noinform --no-userinit --no-sysinit --script run-tests.lisp
+                  sbcl --dynamic-space-size 4096 --noinform --no-userinit --no-sysinit --script run-tests.lisp
                   run cl-http-kit/test
                   --test-timeout-ms "''${CL_WEAVE_TEST_TIMEOUT_MS:-30000}"
                   --max-workers "''${CL_WEAVE_MAX_WORKERS:-1}"
