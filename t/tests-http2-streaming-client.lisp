@@ -318,7 +318,7 @@
                             (error (condition) (setf failure condition)))
                           (sb-thread:signal-semaphore done))))
              (ensure-true (equalp (ascii "ready") (http-kit/http2:read-http2-client-stream-chunk stream)))
-             (ensure-false (sb-thread:wait-on-semaphore done :timeout 0))
+             (ensure-equal 0 (sb-thread:semaphore-count done))
              (fed-session-feed wire (h2-frame 8 0 1 (octets 0 0 0 1)))
              (ensure-true (sb-thread:wait-on-semaphore done))
              (ensure-false failure)

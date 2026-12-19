@@ -2016,7 +2016,7 @@
              (ensure-true (sb-thread:wait-on-semaphore stop-finished :timeout 5))
              (ensure-true
               (sb-thread:wait-on-semaphore client-finished :timeout 5))
-             (ensure-false stop-error)
+             (when stop-error (error stop-error))
              (ensure-false client-error)
              (ensure-equal server stop-result)
              (ensure-equal 1 store-creations)
