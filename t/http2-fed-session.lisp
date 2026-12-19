@@ -71,8 +71,13 @@
 
   (defun fed-session-feed (stream octets)
     (sb-thread:with-mutex ((fed-session-lock stream))
-      (loop for octet across octets
-            do (vector-push-extend octet (fed-session-input stream)))
+      (let* ((input (fed-session-input stream))
+             (start (length input))
+             (end (+ start (length octets))))
+        (when (> end (array-total-size input))
+          (adjust-array input (max end (* 2 (array-total-size input)))))
+        (setf (fill-pointer input) end)
+        (replace input octets :start1 start))
       (sb-thread:condition-broadcast (fed-session-condition stream)))
     stream)
 

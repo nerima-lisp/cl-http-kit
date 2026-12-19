@@ -1420,6 +1420,8 @@ concurrent streams should use SEND-HTTP2-REQUESTS-OVER-CONNECTION."
                            :adjustable t
                            :fill-pointer 0))
   (body-length 0)
+  (streaming-flow-control-p nil)
+  (pending-credit 0)
   (response-complete-p nil)
   (request-state :reserved)
   (cancelled-p nil)
@@ -1592,12 +1594,28 @@ CONTINUATION frames must still be consumed contiguously from that queue."
 
   (defun %h2-scheduler-return-flow-credit
       (connection stream-id increment clock-function
-       &optional connection-only-p stream-only-p)
-    (let ((writer (%h2-scheduler-control-writer connection clock-function)))
-      (unless connection-only-p
-        (%h2-send-window-update writer stream-id increment))
-      (unless stream-only-p
-        (%h2-send-window-update writer 0 increment))))
+       &optional connection-only-p stream-only-p entry)
+    (let ((stream-credit 0) (connection-credit 0) (threshold 1048576))
+      (sb-thread:with-mutex ((%http2-connection-credit-lock connection))
+        (unless connection-only-p
+          (if (and entry (%h2-batch-entry-streaming-flow-control-p entry))
+              (progn
+                (incf (%h2-batch-entry-pending-credit entry) increment)
+                (when (>= (%h2-batch-entry-pending-credit entry) threshold)
+                  (setf stream-credit (%h2-batch-entry-pending-credit entry)
+                        (%h2-batch-entry-pending-credit entry) 0)))
+              (setf stream-credit increment)))
+        (unless stream-only-p
+          (if (%http2-connection-streaming-flow-control-p connection)
+              (progn
+                (incf (%http2-connection-pending-connection-credit connection) increment)
+                (when (>= (%http2-connection-pending-connection-credit connection) threshold)
+                  (setf connection-credit (%http2-connection-pending-connection-credit connection)
+                        (%http2-connection-pending-connection-credit connection) 0)))
+              (setf connection-credit increment))))
+      (let ((writer (%h2-scheduler-control-writer connection clock-function)))
+        (when (plusp stream-credit) (%h2-send-window-update writer stream-id stream-credit))
+        (when (plusp connection-credit) (%h2-send-window-update writer 0 connection-credit)))))
 
   (defun %h2-scheduler-enqueue-callback-locked (entry event)
     (when (eq (first event) :response-headers)
@@ -1816,7 +1834,7 @@ CONTINUATION frames must still be consumed contiguously from that queue."
                        connection
                        (%h2-batch-entry-stream-id entry)
                        (fourth event)
-                       clock-function nil t))
+                       clock-function nil t entry))
                     (%h2-scheduler-publish-response-if-ready
                      connection entry))))
                (:body-limit-error
@@ -1992,7 +2010,8 @@ CONTINUATION frames must still be consumed contiguously from that queue."
             (cond
               ((and (null (%h2-batch-entry-error entry))
                     (= (%h2-u32 payload 0) +http2-no-error+)
-                    (%h2-batch-entry-response entry))
+                    (or (%h2-batch-entry-response entry)
+                        (%h2-batch-entry-response-complete-p entry)))
                (setf (%h2-batch-entry-request-body-abandoned-p entry) t))
               ((null (%h2-batch-entry-error entry))
                (setf (%h2-batch-entry-error entry)
@@ -2637,7 +2656,7 @@ CONTINUATION frames must still be consumed contiguously from that queue."
                                                    (%h2-batch-entry-error entry))
                                          (%h2-scheduler-return-flow-credit
                                           connection stream-id flow-controlled-length
-                                          clock-function nil t)))))
+                                          clock-function nil t entry)))))
             (when response
               (%h2-scheduler-mark-response connection entry response))
             nil)))) ((= type +http2-continuation-type+)
