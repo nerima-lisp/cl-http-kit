@@ -93,28 +93,31 @@
 #+sbcl
 (deftest http2-stream-handler-releases-completed-stream
   (let* ((stream (make-instance (quote fed-session-stream)))
-         (lock (sb-thread:make-mutex))
-         (ready (sb-thread:make-waitqueue))
-         (completed 0))
+         (lock (sb-thread:make-mutex)) (ready (sb-thread:make-waitqueue))
+         (completed 0) (started 0) (failed nil) (failed-io nil))
     (multiple-value-bind (thread outcome)
         (start-streaming-session
          stream (lambda (request io)
                   (declare (ignore request))
-                  (http-kit/http2:write-http2-stream-headers io :status 200)
-                  (http-kit/http2:end-http2-stream io)
+                  (when (= 2 (incf started)) (setf failed-io io) (error "handler failed"))
+                  (http-kit/http2:write-http2-stream-headers io :status 200) (http-kit/http2:end-http2-stream io)
                   (sb-thread:with-mutex (lock)
-                    (incf completed)
-                    (sb-thread:condition-broadcast ready)))
-         :max-concurrent-streams 1)
+                    (incf completed) (sb-thread:condition-broadcast ready)))
+         :max-concurrent-streams 1
+         :on-error (lambda (condition request) (declare (ignore request))
+                     (sb-thread:with-mutex (lock) (setf failed condition) (sb-thread:condition-broadcast ready))))
       (unwind-protect
            (progn
              (fed-session-feed stream (concatenate-octets (h2-preface) (h2-frame 4 0 0 (octets)) (stream-request-headers-block t)))
              (wait-for-streaming-state lock ready (lambda () (= completed 1)))
              (fed-session-feed stream
-              (h2-frame 1 5 3 (h2-header-block (cons ":method" "GET") (cons ":scheme" "https") (cons ":authority" "example.com") (cons ":path" "/next"))))
+              (h2-frame 1 4 3 (h2-header-block (cons ":method" "GET") (cons ":scheme" "https") (cons ":authority" "example.com") (cons ":path" "/next"))))
+             (wait-for-streaming-state lock ready (lambda () failed)) (signals simple-error (http-kit/http2:read-http2-stream-chunk failed-io))
+             (let ((reset (find-if (lambda (f) (and (= 3 (http-kit/http2::%h2-frame-type f)) (= 3 (http-kit/http2::%h2-frame-stream-id f)))) (streaming-output-frames stream))))
+               (ensure-true reset) (ensure-equal http-kit/http2::+http2-internal-error+ (http-kit/http2::%h2-u32 (http-kit/http2::%h2-frame-payload reset) 0)))
+             (fed-session-feed stream (h2-frame 1 5 5 (h2-header-block (cons ":method" "GET") (cons ":scheme" "https") (cons ":authority" "example.com") (cons ":path" "/next"))))
              (wait-for-streaming-state lock ready (lambda () (= completed 2)))
-             (fed-session-close-input stream)
-             (sb-thread:join-thread thread)
+             (fed-session-close-input stream) (sb-thread:join-thread thread)
              (ensure-equal :eof (second outcome)))
         (fed-session-close-input stream)))))
 
@@ -179,6 +182,7 @@
            (progn
              (fed-session-feed stream (concatenate-octets (h2-preface) (h2-frame 4 0 0 (octets)) (stream-request-headers-block t)))
              (wait-for-streaming-state lock ready (lambda () done))
+             (ensure-equal 0 (streaming-output-count stream 3 1))
              (ensure-equal 7 errors)
              (ensure-true (typep done (quote error)))
              (fed-session-close-input stream)
@@ -462,6 +466,7 @@
                 http-kit/http2::+http2-flow-control-error+
                 (http-kit/http2::%h2-u32
                  (http-kit/http2::%h2-frame-payload reset) 0)))
+             (ensure-equal 65536 (reduce (function +) (remove-if-not (lambda (f) (and (= 8 (http-kit/http2::%h2-frame-type f)) (zerop (http-kit/http2::%h2-frame-stream-id f)))) (server-output-frames (fed-session-output-snapshot stream))) :key (lambda (f) (http-kit/http2::%h2-u32 (http-kit/http2::%h2-frame-payload f) 0))))
              (fed-session-close-input stream)
              (sb-thread:join-thread thread)
              (ensure-equal :eof (second outcome)))

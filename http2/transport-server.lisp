@@ -1324,7 +1324,7 @@ values.
    (unless (%h2-server-stream-end-stream-p state) (%h2-send-rst-stream writer stream-id +http2-no-error+)))))))
  (setf (%h2-server-stream-queue state) queue (gethash stream-id streams) state)
  (when end-stream-p (%h2-server-body-queue-end queue))
- (push (funcall scheduler :start (lambda () (handler-case (funcall stream-handler (%h2-server-make-request state nil reserve-state-body-bytes) io) (error (condition) (when on-error (funcall on-error condition nil)))))) handler-threads)) (when end-stream-p (finish-request state))))))))))))
+ (push (funcall scheduler :start (lambda () (handler-case (funcall stream-handler (%h2-server-make-request state nil reserve-state-body-bytes) io) (error (condition) (unwind-protect (sb-thread:with-recursive-lock (session-lock) (when (and (not session-closed-p) (not (eq phase :closed)) (eq state (gethash stream-id streams))) (unwind-protect (%h2-send-rst-stream writer stream-id +http2-internal-error+) (setf phase :closed) (%h2-server-body-queue-end queue condition) (remhash stream-id streams) (remhash stream-id stream-deadlines)))) (when on-error (funcall on-error condition nil))))))) handler-threads)) (when end-stream-p (finish-request state))))))))))))
                       (handle-data (frame)
  (if stream-handler
      (let* ((stream-id (%h2-frame-stream-id frame))
