@@ -106,7 +106,7 @@
    #:http-header-value
    #:http-header-present-p
    ;; Message values
-   #:http-request
+   #:current-http-peer #:http-request
    #:http-request-p
    #:make-http-request
    #:http-request-protocol-version

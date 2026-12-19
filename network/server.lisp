@@ -736,8 +736,17 @@
 
 (defun %http-server-serve-session
     (server connection stream protocol reported-p)
-  (let ((on-error (%http-server-session-error-callback
-                   server connection protocol reported-p))
+  (let ((handler (when (http-server-handler server)
+                   (lambda (request)
+                     (let ((*http-peer-address* (%http-server-connection-peer-address connection))
+                           (*http-peer-port* (%http-server-connection-peer-port connection)))
+                       (funcall (http-server-handler server) request)))))
+        (stream-handler (when (http-server-stream-handler server)
+                          (lambda (request io)
+                            (let ((*http-peer-address* (%http-server-connection-peer-address connection))
+                                  (*http-peer-port* (%http-server-connection-peer-port connection)))
+                              (funcall (http-server-stream-handler server) request io)))))
+        (on-error (%http-server-session-error-callback server connection protocol reported-p))
         (shutdown-p (lambda () (%http-server-shutdown-p server)))
         (reserve-body-bytes
           (lambda (amount)
@@ -759,7 +768,7 @@
                        :phase :session))
               (decf (http-server-buffered-body-bytes server) amount)))))
     (if (eq protocol :http2)
-        (http-kit/http2:serve-http2-session stream (http-server-handler server) :stream-handler (http-server-stream-handler server) :max-concurrent-streams (http-server-max-concurrent-streams server)
+        (http-kit/http2:serve-http2-session stream handler :stream-handler stream-handler :max-concurrent-streams (http-server-max-concurrent-streams server)
          :max-header-bytes (http-server-max-header-bytes server)
          :max-fields (http-server-max-fields server)
          :max-body-bytes (http-server-max-body-bytes server)
@@ -773,7 +782,7 @@
          :close-stream nil)
         (http-kit:serve-http1-session
          stream
-         (http-server-handler server)
+         handler
          :max-header-bytes (http-server-max-header-bytes server)
          :max-fields (http-server-max-fields server)
          :max-body-bytes (http-server-max-body-bytes server)
