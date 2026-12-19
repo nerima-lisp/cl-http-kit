@@ -1033,8 +1033,7 @@
     (when close-listener-p
       (%http-server-close-listener-object listener)
       (%with-http-server-lock (server)
-        (when (eq (http-server-supervisor server) sb-thread:*current-thread*)
-          (setf (http-server-supervisor server) nil))
+        (setf (http-server-supervisor server) nil)
         (%http-server-broadcast server)))
     (when (or unexpected-p shutdown-p)
       (%http-server-ensure-shutdown-coordinator server))
