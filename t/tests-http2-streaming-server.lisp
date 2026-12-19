@@ -399,6 +399,7 @@
 (deftest http2-stream-handler-does-not-credit-stream-window-before-reading
   (let* ((stream (make-instance 'fed-session-stream))
          (launched nil)
+         (reset-rejected nil)
          (scheduler
            (lambda (operation &rest arguments)
              (ecase operation
@@ -408,8 +409,10 @@
                (:join nil))))
          (handler
            (lambda (request stream-io)
-             (declare (ignore request stream-io))
-             nil)))
+             (declare (ignore request))
+             (setf reset-rejected
+                   (handler-case (progn (http-kit/http2:reset-http2-stream stream-io 42) nil)
+                     (http-protocol-error () t))))))
     (multiple-value-bind (thread outcome)
         (start-streaming-session stream handler :scheduler scheduler)
       (unwind-protect
@@ -466,6 +469,8 @@
                 http-kit/http2::+http2-flow-control-error+
                 (http-kit/http2::%h2-u32
                  (http-kit/http2::%h2-frame-payload reset) 0)))
+             (funcall (first launched))
+             (ensure-true reset-rejected)
              (ensure-equal 65536 (reduce (function +) (remove-if-not (lambda (f) (and (= 8 (http-kit/http2::%h2-frame-type f)) (zerop (http-kit/http2::%h2-frame-stream-id f)))) (server-output-frames (fed-session-output-snapshot stream))) :key (lambda (f) (http-kit/http2::%h2-u32 (http-kit/http2::%h2-frame-payload f) 0))))
              (fed-session-close-input stream)
              (sb-thread:join-thread thread)
@@ -818,6 +823,13 @@
             (signals http-protocol-error (http-kit/http2:reset-http2-stream io -1))
             (signals http-protocol-error (http-kit/http2:reset-http2-stream io 4294967296))
             (http-kit/http2:reset-http2-stream io 42)
+            (dolist (operation (list (lambda () (http-kit/http2:write-http2-stream-data io (ascii "x")))
+                                     (lambda () (http-kit/http2:end-http2-stream io))
+                                     (lambda () (http-kit/http2:reset-http2-stream io 0))))
+              (let ((failure (handler-case (progn (funcall operation) nil)
+                               (http-protocol-error (condition) condition))))
+                (unless (and failure (= 42 (http-kit:http-protocol-error-http2-error-code failure)))
+                  (error "Expected local reset code"))))
             (handler-case (http-kit/http2:read-http2-stream-chunk io)
               (http-protocol-error (condition) (setf caught condition)))
             (sb-thread:signal-semaphore finished)))
@@ -924,19 +936,23 @@
             (declare (ignore request))
             (http-kit/http2:write-http2-stream-headers io)
             (sb-thread:signal-semaphore entered)
-            (handler-case (http-kit/http2:write-http2-stream-data io (ascii "x"))
+            (handler-case (http-kit/http2:write-http2-stream-data io (ascii "xy"))
               (http-protocol-error (condition) (setf caught condition)))
             (sb-thread:signal-semaphore finished)))
       (unwind-protect
            (sb-ext:with-timeout 5
-             (fed-session-feed stream (concatenate-octets (h2-preface) (h2-frame 4 0 0 (octets 0 4 0 0 0 0))
+             (fed-session-feed stream (concatenate-octets (h2-preface) (h2-frame 4 0 0 (octets 0 4 0 0 0 1))
                                                          (stream-request-headers-block)))
              (ensure-true (sb-thread:wait-on-semaphore entered :timeout 1))
+             (fed-session-wait stream (lambda (output)
+               (find-if (lambda (frame) (and (= 0 (http-kit/http2::%h2-frame-type frame))
+                                             (= 1 (http-kit/http2::%h2-frame-stream-id frame))))
+                        (server-output-frames output))))
              (fed-session-feed stream (h2-frame 3 0 1 (octets 0 0 0 8)))
              (ensure-true (sb-thread:wait-on-semaphore finished :timeout 1))
              (ensure-true (typep caught 'http-protocol-error))
              (ensure-equal 8 (http-kit:http-protocol-error-http2-error-code caught))
-             (ensure-equal 0 (streaming-output-count stream 0 1)))
+             (ensure-equal 1 (streaming-output-count stream 0 1)))
         (fed-session-close-input stream)
         (sb-thread:join-thread thread :timeout 5 :default nil))
       (ensure-equal :eof (second outcome)))))
@@ -1009,5 +1025,43 @@
         (fed-session-close-input stream)
         (sb-thread:join-thread thread :timeout 5 :default nil))
       (ensure-equal :eof (second outcome)))))
+
+
+(deftest http2-stream-handler-reset-rejects-closed-stream-and-session
+  (let ((stream (make-instance 'fed-session-stream)) (io nil)
+        (finished (sb-thread:make-semaphore)) (rejected nil))
+    (multiple-value-bind (thread outcome)
+        (start-streaming-session stream
+          (lambda (request stream-io)
+            (declare (ignore request))
+            (setf io stream-io)
+            (http-kit/http2:write-http2-stream-headers io)
+            (http-kit/http2:end-http2-stream io)
+            (setf rejected (handler-case (progn (http-kit/http2:reset-http2-stream io 42) nil)
+                             (http-protocol-error () t)))
+            (sb-thread:signal-semaphore finished)))
+      (unwind-protect
+           (progn
+             (fed-session-feed stream (concatenate-octets (h2-preface) (h2-frame 4 0 0 (octets))
+                                                         (stream-request-headers-block t)))
+             (ensure-true (sb-thread:wait-on-semaphore finished :timeout 1))
+             (ensure-true rejected))
+        (fed-session-close-input stream)
+        (sb-thread:join-thread thread :timeout 5 :default nil))
+      (ensure-equal :eof (second outcome))
+      (signals http-protocol-error (http-kit/http2:reset-http2-stream io 42)))))
+
+(deftest http2-stream-handler-scheduler-start-failure-releases-slot
+  (let ((stream (make-instance 'binary-session-stream
+                  :input (concatenate-octets (h2-preface) (h2-frame 4 0 0 (octets))
+                                             (stream-request-headers-block)))))
+    (unwind-protect
+         (signals simple-error
+           (http-kit/http2:serve-http2-session stream nil :close-stream nil
+             :stream-handler (lambda (request io) (declare (ignore request io)))
+             :scheduler (lambda (operation &rest arguments)
+                          (declare (ignore arguments))
+                          (when (eq operation :start) (error "Scheduler refused handler")))))
+      (when (open-stream-p stream) (close stream)))))
 
 )
