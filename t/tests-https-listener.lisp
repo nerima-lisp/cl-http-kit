@@ -717,6 +717,61 @@
                                 context))))
           (stop-http-server server :graceful-timeout 1)))))
 
+  (deftest https-listener-advertises-only-h2-for-stream-handler-servers
+    (%with-https-listener-test-stubs (context)
+      (let ((stream-handler (lambda (request stream-io)
+                              (declare (ignore request stream-io))))
+            (server nil))
+        (dolist (overrides '((:handler nil :stream-handler nil)
+                             (:handler nil :stream-handler "invalid")
+                             (:handler 42)
+                             (:stream-handler 42)
+                             (:stream-handler #'identity)))
+          (ensure-true
+           (handler-case
+               (progn (apply #'%https-listener-make-server overrides) nil)
+             (http-server-error () t))))
+        (setf server
+              (%https-listener-make-server
+               :handler nil
+               :stream-handler stream-handler
+               :on-error (lambda (condition details)
+                           (%https-listener-record-error context condition details))))
+        (unwind-protect
+             (progn
+               (start-http-server server)
+               (ensure-equal '("h2")
+                             (getf (%https-listener-test-context-wrapper-options context)
+                                   :alpn-protocols))
+               (sb-thread:with-mutex ((%https-listener-test-context-lock context))
+                 (setf (%https-listener-test-context-alpn context) "http/1.1"))
+               (let ((client (%https-listener-connect server)))
+                 (close-http-tcp-stream client))
+               (%https-listener-wait
+                (lambda ()
+                  (and (= 1 (length (%https-listener-errors context)))
+                       (zerop (%https-listener-connection-count server)))))
+               (ensure-equal :unsupported-alpn
+                             (http-server-error-reason-code
+                              (first (first (%https-listener-errors context)))))
+               (ensure-equal nil (%https-listener-test-context-session-calls context))
+               (sb-thread:with-mutex ((%https-listener-test-context-lock context))
+                 (setf (%https-listener-test-context-alpn context) "h2"))
+               (let ((client (%https-listener-connect server)))
+                 (close-http-tcp-stream client))
+               (%https-listener-wait
+                (lambda ()
+                  (and (= 1 (length (%https-listener-test-context-session-calls context)))
+                       (zerop (%https-listener-connection-count server)))))
+               (let* ((call (first (%https-listener-test-context-session-calls context)))
+                      (options (third call)))
+                 (ensure-equal :http2 (first call))
+                 (ensure-equal nil (second call))
+                 (ensure-true (eq stream-handler (getf options :stream-handler))))
+               (stop-http-server server :graceful-timeout 1)
+               (setf server nil))
+          (when server (stop-http-server server :graceful-timeout 1))))))
+
   (deftest https-listener-enforces-handshake-cap-and-recovers
     (%with-https-listener-test-stubs (context)
       (let ((server nil)
@@ -1156,7 +1211,7 @@
   (defun %https-listener-stream-write-client-hello-and-stall (stream bytes)
     (let* ((transport (%https-listener-client-stream-transport stream))
            (record-end (+ 5 (ash (aref bytes 3) 8) (aref bytes 4))))
-      (write-sequence bytes transport :end record-end)
+      (write-sequence bytes transport :end (1- record-end))
       (incf (%https-listener-client-stream-record-count stream))
       (finish-output transport)
       (let ((lock (%https-listener-client-stream-lock stream))
@@ -1194,8 +1249,7 @@
             (sb-thread:release-mutex lock)))
         (when timed-out-p
           (error "Timed out waiting to release the TLS client stream.")))
-      (when (< record-end (length bytes))
-        (write-sequence bytes transport :start record-end))))
+      (write-sequence bytes transport :start (1- record-end))))
 
   (defmethod sb-gray:stream-write-sequence
       ((stream %https-listener-client-stream) sequence &optional (start 0) end)
@@ -1966,6 +2020,11 @@
              (ensure-false client-error)
              (ensure-equal server stop-result)
              (ensure-equal 1 store-creations)
+             (sb-thread:with-mutex ((http-kit::http-server-lock server))
+               (loop until (eq :stopped (http-kit::http-server-state server))
+                     do (ensure-true (sb-thread:condition-wait
+                                      (http-kit::http-server-waitqueue server)
+                                      (http-kit::http-server-lock server) :timeout 5))))
              (ensure-equal :stopped (http-kit::http-server-state server))
              (signals error
                (cl-tls-kit:rotate-tls13-server-ticket-key-store store)))

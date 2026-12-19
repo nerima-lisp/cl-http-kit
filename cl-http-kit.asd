@@ -209,6 +209,7 @@
                (:file "tests-http2-manager")
                (:file "tests-http2-server")
                (:file "http2-fed-session")
+               (:file "tests-http2-streaming-server")
                (:file "tests-http2-server-queue")
                (:file "tests-http2-coverage-boundaries")
                (:file "tests-http2-public-contract-boundaries")

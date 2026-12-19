@@ -174,6 +174,7 @@
    #:http-error-operation
    #:http-protocol-error
    #:http-protocol-error-detail
+   #:http-protocol-error-http2-error-code
    #:http-invalid-uri
    #:http-invalid-uri-input
    #:http-invalid-header

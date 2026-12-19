@@ -49,9 +49,9 @@
   nil)
 
 #+sbcl
-(defun %h2-server-body-queue-end (queue)
+(defun %h2-server-body-queue-end (queue &optional (reason t))
   (sb-thread:with-mutex ((%h2-server-body-queue-lock queue))
-    (setf (%h2-server-body-queue-ended-p queue) t)
+    (setf (%h2-server-body-queue-ended-p queue) reason)
     (sb-thread:condition-broadcast (%h2-server-body-queue-ready queue)))
   nil)
 
@@ -64,6 +64,8 @@
                   do (funcall (%h2-server-body-queue-wait-function queue)
                       (%h2-server-body-queue-ready queue)
                       (%h2-server-body-queue-lock queue)))
+            (when (typep (%h2-server-body-queue-ended-p queue) (quote error))
+              (error (%h2-server-body-queue-ended-p queue)))
             (when (%h2-server-body-queue-chunks queue)
               (let ((value (pop (%h2-server-body-queue-chunks queue))))
                 (unless (%h2-server-body-queue-chunks queue)
