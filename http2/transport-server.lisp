@@ -582,7 +582,6 @@ values.
                       (streams (make-hash-table :test #'eql))
                       (pending-frames '())
                       (wire-header-stream-id nil)
-                      (peer-max-concurrent-streams nil)
                       (reset-stream-count 0)
                       (reset-times '())
                       (control-frame-times '())
@@ -645,14 +644,11 @@ values.
                           max-concurrent-streams max-header-list-size)
                        (%h2-settings (%h2-frame-payload first-frame)
                                      :peer-role :client)
-                     (declare (ignore enable-connect-protocol))
+                     (declare (ignore enable-connect-protocol max-concurrent-streams))
                      (when new-max-frame-size
                        (setf peer-max-frame-size new-max-frame-size))
                      (when max-header-list-size
                        (setf peer-max-header-list-size max-header-list-size))
-                     (when max-concurrent-streams
-                       (setf peer-max-concurrent-streams
-                             max-concurrent-streams))
                      (when new-table-size
                        (set-peer-hpack-table-size new-table-size))
                      (when new-initial-window-size
@@ -778,15 +774,12 @@ values.
                                  new-initial-window-size enable-connect-protocol
                                  max-concurrent-streams max-header-list-size)
                             (%h2-settings payload :peer-role :client)
-                          (declare (ignore enable-connect-protocol))
+                          (declare (ignore enable-connect-protocol max-concurrent-streams))
                           (when new-max-frame-size
                             (setf peer-max-frame-size new-max-frame-size))
                           (when max-header-list-size
                             (setf peer-max-header-list-size
                                   max-header-list-size))
-                          (when max-concurrent-streams
-                            (setf peer-max-concurrent-streams
-                                  max-concurrent-streams))
                           (when new-table-size
                             (set-peer-hpack-table-size new-table-size))
                           (when new-initial-window-size
@@ -1252,9 +1245,7 @@ values.
                                      stream-id))
                                   (when (or goaway-sent-p
                                             (>= (hash-table-count streams)
-                                                (min max-concurrent-streams
-                                                     (or peer-max-concurrent-streams
-                                                         max-concurrent-streams))))
+                                                max-concurrent-streams))
                                     (%h2-send-rst-stream
                                      writer stream-id +http2-refused-stream+)
                                     (setf last-client-stream-id stream-id)
