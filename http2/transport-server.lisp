@@ -519,7 +519,9 @@ values.
            :detail max-control-window))
   (%h2-server-validate-limit :max-hpack-table-size max-hpack-table-size
                       :allow-zero t)
-  (let* ((request-count 0)
+  (let* ((peer-address http-kit::*http-peer-address*)
+         (peer-port http-kit::*http-peer-port*)
+         (request-count 0)
          (termination :running)
          (current-request nil)
          (last-client-stream-id 0)
@@ -1359,7 +1361,9 @@ values.
                         :http2-error-code +http2-no-error+)))))))))
  (setf (%h2-server-stream-queue state) queue (gethash stream-id streams) state)
  (when end-stream-p (%h2-server-body-queue-end queue))
- (let ((slot-held-p t)) (sb-thread:with-recursive-lock (session-lock) (incf active-handler-count) (setf (%h2-server-stream-handler-running-p state) t)) (flet ((release-handler-slot () (sb-thread:with-recursive-lock (session-lock) (when slot-held-p (setf slot-held-p nil) (decf active-handler-count) (setf (%h2-server-stream-handler-running-p state) nil))))) (handler-case (push (funcall scheduler :start (lambda () (unwind-protect (handler-case (funcall stream-handler (%h2-server-make-request state nil reserve-state-body-bytes) io) (error (condition) (unwind-protect (sb-thread:with-recursive-lock (session-lock) (when (and (not session-closed-p) (not (eq phase :closed)) (eq state (gethash stream-id streams))) (unwind-protect (%h2-send-rst-stream writer stream-id +http2-internal-error+) (setf phase :closed) (%h2-server-body-queue-end queue condition) (remhash stream-id streams) (remhash stream-id stream-deadlines)))) (when on-error (funcall on-error condition nil))))) (release-handler-slot)))) handler-threads) (error (condition) (release-handler-slot) (error condition)))))) (when end-stream-p (finish-request state))))))))))))
+ (let ((slot-held-p t)) (sb-thread:with-recursive-lock (session-lock) (incf active-handler-count) (setf (%h2-server-stream-handler-running-p state) t)) (flet ((release-handler-slot () (sb-thread:with-recursive-lock (session-lock) (when slot-held-p (setf slot-held-p nil) (decf active-handler-count) (setf (%h2-server-stream-handler-running-p state) nil))))) (handler-case (push (funcall scheduler :start (lambda () (unwind-protect (handler-case (let ((http-kit::*http-peer-address* peer-address)
+                                         (http-kit::*http-peer-port* peer-port))
+                                     (funcall stream-handler (%h2-server-make-request state nil reserve-state-body-bytes) io)) (error (condition) (unwind-protect (sb-thread:with-recursive-lock (session-lock) (when (and (not session-closed-p) (not (eq phase :closed)) (eq state (gethash stream-id streams))) (unwind-protect (%h2-send-rst-stream writer stream-id +http2-internal-error+) (setf phase :closed) (%h2-server-body-queue-end queue condition) (remhash stream-id streams) (remhash stream-id stream-deadlines)))) (when on-error (funcall on-error condition nil))))) (release-handler-slot)))) handler-threads) (error (condition) (release-handler-slot) (error condition)))))) (when end-stream-p (finish-request state))))))))))))
                       (handle-data (frame)
  (if stream-handler
      (let* ((stream-id (%h2-frame-stream-id frame))

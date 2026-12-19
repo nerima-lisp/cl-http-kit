@@ -1,6 +1,44 @@
 (in-package #:http-kit/test)
 
 #+sbcl
+(deftest http-server-stop-listener-boundaries
+  (signals http-server-error (stop-http-server-listener nil))
+  (let ((server (http-kit::%make-http-server :graceful-timeout 0.05)))
+    (ensure-equal server (stop-http-server-listener server))
+    (setf (http-kit::http-server-state server) :starting)
+    (signals http-server-error (stop-http-server-listener server))
+    (setf (http-kit::http-server-state server) :running)
+    (ensure-equal server (stop-http-server-listener server))
+    (ensure-false (http-kit::%http-server-shutdown-p server)))
+  (let* ((release (sb-thread:make-semaphore))
+         (worker (sb-thread:make-thread (lambda () (sb-thread:wait-on-semaphore release :timeout 5))))
+         (server (http-kit::%make-http-server :state :running :graceful-timeout 0.05 :supervisor worker)))
+    (unwind-protect
+         (let ((condition (handler-case (progn (stop-http-server-listener server) nil)
+                            (http-server-error (caught) caught))))
+           (ensure-equal :listener-stop-failed (http-server-error-reason-code condition)))
+      (sb-thread:signal-semaphore release)
+      (sb-thread:join-thread worker))))
+
+#+sbcl
+(deftest http-server-stop-listener-from-start-callback
+  (let* ((finished (sb-thread:make-semaphore)) (server nil)
+         (callback (lambda (event)
+                     (when (eq (getf event :type) :listener-started)
+                       (stop-http-server-listener server)
+                       (sb-thread:signal-semaphore finished)))))
+    (setf server (make-http-server :transport :h2c :host "127.0.0.1" :port 0
+                                   :handler (lambda (request) (declare (ignore request)) (make-http-response :status 204))
+                                   :on-event callback))
+    (unwind-protect
+         (progn
+           (start-http-server server)
+           (ensure-true (sb-thread:wait-on-semaphore finished :timeout 5))
+           (ensure-false (http-kit::http-server-listener server))
+           (ensure-false (http-kit::%http-server-shutdown-p server)))
+      (stop-http-server server :graceful-timeout 2))))
+
+#+sbcl
 (deftest http-server-peer-context-is-per-connection
   (ensure-equal (list nil nil) (multiple-value-list (http-kit:current-http-peer)))
   (%with-https-listener-test-stubs (context)

@@ -192,7 +192,7 @@
    #:http-unsupported-feature-name
    #:make-http-server
    #:start-http-server
-   #:stop-http-server
+   #:stop-http-server-listener #:stop-http-server
    #:http-server
    #:http-server-p
    #:http-server-port
