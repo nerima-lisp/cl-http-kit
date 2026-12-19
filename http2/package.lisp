@@ -13,6 +13,15 @@
    #:make-http2-connection
    #:close-http2-connection
    #:cancel-http2-stream
+   #:http2-client-stream
+   #:http2-client-stream-p
+   #:open-http2-client-stream
+   #:write-http2-client-stream-data
+   #:end-http2-client-stream
+   #:read-http2-client-stream-headers
+   #:read-http2-client-stream-chunk
+   #:read-http2-client-stream-trailers
+   #:cancel-http2-client-stream
    #:http2-connection-open-p
    #:http2-connection-session-started-p
    #:http2-connection-peer-max-frame-size

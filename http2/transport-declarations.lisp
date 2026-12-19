@@ -80,7 +80,10 @@
   (scheduler-first-peer-frame-p t)
   (scheduler-last-opened-stream-id 0)
   (scheduler-ping-waiters nil)
-  (scheduler-entries nil))
+  (scheduler-entries nil)
+  (streaming-flow-control-p nil)
+  (pending-connection-credit 0)
+  #+sbcl (credit-lock (sb-thread:make-mutex :name "HTTP/2 receive credit")))
 
 (defun http2-connection-open-p (connection)
   (and (http2-connection-p connection)
