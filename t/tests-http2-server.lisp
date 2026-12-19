@@ -2513,7 +2513,7 @@
   (defun check-public-server-boundary
       (wire &key error-p detail frame-detail-p size-p (handled 0)
                  (last-stream 1) response information (statuses '("204"))
-                 (body (octets)) trailer)
+                 (body (octets)) trailer (max-concurrent-streams 100))
     (let* ((stream (make-instance
                     'binary-session-stream
                     :input (concatenate-octets (h2-preface) wire)))
@@ -2533,6 +2533,7 @@
                      (ensure-equal trailer
                                    (http-header-value (http-request-trailers request) "x-end"))
                      (values (or response (make-http-response :status 204)) information))
+                   :max-concurrent-streams max-concurrent-streams
                    :on-error (lambda (condition request)
                                (setf notified condition notified-request request))
                    :close-stream (lambda (closed-stream)
@@ -2940,18 +2941,20 @@
                                              frames)))))))
 
   (deftest http2-server-wave-updated-peer-limits
-    (dolist (limit '(0 1))
-      (let* ((frames (check-public-server-boundary
-                      (concatenate-octets (h2-frame 4 0 0 (octets))
-                                          (h2-frame 4 0 0 (octets 0 3 0 0 0 limit))
-                                          (public-server-request-frame))
-                      :handled limit :statuses (if (zerop limit) nil '("204"))))
-             (resets (remove-if-not (lambda (frame) (= 3 (http-kit/http2::%h2-frame-type frame))) frames)))
-        (ensure-equal (if (zerop limit) 1 0) (length resets))
-        (when resets
-          (ensure-equal 1 (http-kit/http2::%h2-frame-stream-id (first resets)))
-          (ensure-equal 0 (http-kit/http2::%h2-frame-flags (first resets)))
-          (ensure-equal (octets 0 0 0 7) (http-kit/http2::%h2-frame-payload (first resets))))))
+    (dolist (peer-limit '(0 1))
+      (dolist (local-limit '(0 1))
+        (let* ((frames (check-public-server-boundary
+                        (concatenate-octets (h2-frame 4 0 0 (octets))
+                                            (h2-frame 4 0 0 (octets 0 3 0 0 0 peer-limit))
+                                            (public-server-request-frame))
+                        :max-concurrent-streams local-limit :handled local-limit
+                        :statuses (if (zerop local-limit) nil '("204"))))
+               (resets (remove-if-not (lambda (frame) (= 3 (http-kit/http2::%h2-frame-type frame))) frames)))
+          (ensure-equal (if (zerop local-limit) 1 0) (length resets))
+          (when resets
+            (ensure-equal 1 (http-kit/http2::%h2-frame-stream-id (first resets)))
+            (ensure-equal 0 (http-kit/http2::%h2-frame-flags (first resets)))
+            (ensure-equal (octets 0 0 0 7) (http-kit/http2::%h2-frame-payload (first resets)))))))
     (dolist (limit '(0 4096))
       (let ((frames (check-public-server-boundary
                      (concatenate-octets
