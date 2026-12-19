@@ -2,6 +2,10 @@
 Unreleased entries describe pending changes. Versioned sections record historical release behavior, not the current API contract; see the [[file:../reference/api.org][API reference]] for that contract.
 
 * Unreleased
+** Added for 0.7.0
+- Add full-duplex HTTP/2 client streams with concurrent request writes and response reads, trailers, flow control, and cancellation on SBCL.
+- Add HTTP/2 streaming server handlers and cleartext HTTP/2 prior-knowledge listeners via =make-http-server :transport :h2c=.
+
 * 0.6.0 - 2026-12-13
 ** Added
 - Add =make-static-file-handler= to =cl-http-kit/network= for serving files with GET and HEAD, directory indexes, and configurable content types. The handler rejects paths outside the root. The root must be a trusted directory; concurrent replacement of its contents with symlinks is not prevented.
