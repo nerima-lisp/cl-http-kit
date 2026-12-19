@@ -55,5 +55,6 @@
    #:read-http2-stream-chunk
    #:write-http2-stream-headers
    #:write-http2-stream-data
-   #:end-http2-stream))
+   #:end-http2-stream
+   #:reset-http2-stream))
 

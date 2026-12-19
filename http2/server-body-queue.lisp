@@ -1,6 +1,6 @@
 (in-package #:http-kit/http2)
 
-(defstruct http2-stream-io reader headers data end (bytes-read 0))
+(defstruct http2-stream-io reader headers data end reset (bytes-read 0))
 
 (defun read-http2-stream-chunk (stream &key max-body-bytes)
   (unless (or (null max-body-bytes) (and (integerp max-body-bytes) (not (minusp max-body-bytes))))
@@ -19,6 +19,11 @@
 
 (defun end-http2-stream (stream &key trailers)
   (funcall (http2-stream-io-end stream) trailers))
+(defun reset-http2-stream (stream error-code)
+  (unless (typep error-code (quote (unsigned-byte 32)))
+    (error (quote http-kit:http-protocol-error) :message "Invalid HTTP/2 reset code"
+           :operation :http2-server :detail error-code))
+  (funcall (http2-stream-io-reset stream) error-code))
 
 #+sbcl
 (defstruct (%h2-server-body-queue
