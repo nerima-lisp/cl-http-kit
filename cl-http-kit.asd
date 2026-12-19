@@ -237,6 +237,7 @@
                (:file "tests-runtime-coverage-boundaries")
                (:file "tests-network")
                (:file "tests-network-h2c-server")
+               (:file "tests-http2-server-control-listener")
                (:file "tests-static")
                (:file "tests-static-invalid")
                (:file "tests-static-coverage")
