@@ -1311,7 +1311,13 @@ values.
    (if end-stream-p
        (progn
          (setf phase :closed (%h2-server-stream-responded-p state) t)
-         (unless (%h2-server-stream-end-stream-p state) (%h2-send-rst-stream writer stream-id +http2-no-error+)))
+         (unless (%h2-server-stream-end-stream-p state)
+           (unwind-protect (%h2-send-rst-stream writer stream-id +http2-no-error+)
+             (%h2-server-body-queue-end queue
+              (make-condition (quote http-kit:http-protocol-error)
+                              :message "HTTP/2 response ended before request body"
+                              :operation :http2-server :detail stream-id
+                              :http2-error-code +http2-no-error+)))))
        (setf phase :body))))
  :data (lambda (octets)
   (sb-thread:with-recursive-lock (session-lock)
@@ -1344,7 +1350,13 @@ values.
    (unless (eq phase :body) (%h2-server-error "HTTP/2 response is not writable" state))
    (if trailers (progn (%h2-trailers trailers) (dolist (wire (%h2-header-frames (%h2-encode-header-block trailers :huffman-p huffman-p) t peer-max-frame-size stream-id)) (funcall writer wire))) (funcall writer (%h2-frame-wire +http2-data-type+ +http2-end-stream-flag+ stream-id (http-kit::%empty-octets))))
    (setf phase :closed (%h2-server-stream-responded-p state) t)
-   (unless (%h2-server-stream-end-stream-p state) (%h2-send-rst-stream writer stream-id +http2-no-error+)))))))
+   (unless (%h2-server-stream-end-stream-p state)
+     (unwind-protect (%h2-send-rst-stream writer stream-id +http2-no-error+)
+       (%h2-server-body-queue-end queue
+        (make-condition (quote http-kit:http-protocol-error)
+                        :message "HTTP/2 response ended before request body"
+                        :operation :http2-server :detail stream-id
+                        :http2-error-code +http2-no-error+)))))))))
  (setf (%h2-server-stream-queue state) queue (gethash stream-id streams) state)
  (when end-stream-p (%h2-server-body-queue-end queue))
  (let ((slot-held-p t)) (sb-thread:with-recursive-lock (session-lock) (incf active-handler-count) (setf (%h2-server-stream-handler-running-p state) t)) (flet ((release-handler-slot () (sb-thread:with-recursive-lock (session-lock) (when slot-held-p (setf slot-held-p nil) (decf active-handler-count) (setf (%h2-server-stream-handler-running-p state) nil))))) (handler-case (push (funcall scheduler :start (lambda () (unwind-protect (handler-case (funcall stream-handler (%h2-server-make-request state nil reserve-state-body-bytes) io) (error (condition) (unwind-protect (sb-thread:with-recursive-lock (session-lock) (when (and (not session-closed-p) (not (eq phase :closed)) (eq state (gethash stream-id streams))) (unwind-protect (%h2-send-rst-stream writer stream-id +http2-internal-error+) (setf phase :closed) (%h2-server-body-queue-end queue condition) (remhash stream-id streams) (remhash stream-id stream-deadlines)))) (when on-error (funcall on-error condition nil))))) (release-handler-slot)))) handler-threads) (error (condition) (release-handler-slot) (error condition)))))) (when end-stream-p (finish-request state))))))))))))

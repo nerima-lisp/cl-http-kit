@@ -1,6 +1,42 @@
 (in-package #:http-kit/test)
 
 #+sbcl
+(deftest http2-response-end-unblocks-request-reader
+  (dolist (mode (list :headers :trailers))
+    (let ((stream (make-instance (quote fed-session-stream)))
+          (finished (sb-thread:make-semaphore))
+          (condition nil))
+      (multiple-value-bind (thread outcome)
+          (start-streaming-session
+           stream
+           (lambda (request io)
+             (declare (ignore request))
+             (let* ((entered (sb-thread:make-semaphore))
+                    (reader (sb-thread:make-thread
+                             (lambda ()
+                               (sb-thread:signal-semaphore entered)
+                               (handler-case (http-kit/http2:read-http2-stream-chunk io)
+                                 (http-protocol-error (caught) (setf condition caught)))))))
+               (sb-thread:wait-on-semaphore entered :timeout 5)
+               (if (eq mode :headers)
+                   (http-kit/http2:write-http2-stream-headers io :end-stream-p t)
+                   (progn (http-kit/http2:write-http2-stream-headers io)
+                          (http-kit/http2:end-http2-stream io :trailers (list (cons "grpc-status" "4")))))
+               (sb-thread:join-thread reader :timeout 5 :default nil)
+               (sb-thread:signal-semaphore finished))))
+        (unwind-protect
+             (progn
+               (fed-session-feed stream (concatenate-octets (h2-preface) (h2-frame 4 0 0 (octets)) (stream-request-headers-block)))
+               (ensure-true (sb-thread:wait-on-semaphore finished :timeout 6))
+               (ensure-true (typep condition (quote http-protocol-error)))
+               (ensure-equal 0 (http-kit:http-protocol-error-http2-error-code condition))
+               (ensure-equal 1 (streaming-output-count stream 3 1))
+               (fed-session-close-input stream)
+               (sb-thread:join-thread thread)
+               (ensure-equal :eof (second outcome)))
+          (fed-session-close-input stream))))))
+
+#+sbcl
 (deftest http2-stream-handler-cancellation-query
   (dolist (mode (list :peer :eof :shutdown :local))
     (let ((stream (make-instance (quote fed-session-stream)))

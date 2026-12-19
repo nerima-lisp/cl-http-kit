@@ -59,7 +59,8 @@
 #+sbcl
 (defun %h2-server-body-queue-end (queue &optional (reason t))
   (sb-thread:with-mutex ((%h2-server-body-queue-lock queue))
-    (setf (%h2-server-body-queue-ended-p queue) reason)
+    (unless (and (eq reason t) (typep (%h2-server-body-queue-ended-p queue) (quote error)))
+      (setf (%h2-server-body-queue-ended-p queue) reason))
     (sb-thread:condition-broadcast (%h2-server-body-queue-ready queue)))
   nil)
 

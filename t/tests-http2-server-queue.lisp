@@ -1,6 +1,13 @@
 (in-package #:http-kit/test)
 
 #+sbcl
+(deftest http2-server-body-queue-preserves-failure-on-close
+  (let ((queue (http-kit/http2::%make-h2-server-body-queue (lambda (amount) (declare (ignore amount))))))
+    (http-kit/http2::%h2-server-body-queue-end queue (make-condition (quote simple-error) :format-control "closed"))
+    (http-kit/http2::%h2-server-body-queue-end queue)
+    (signals simple-error (http-kit/http2::%h2-server-body-queue-read queue))))
+
+#+sbcl
 (deftest http2-stream-io-default-not-cancelled
   (ensure-false (http-kit/http2:http2-stream-cancelled-p (http-kit/http2::make-http2-stream-io))))
 
