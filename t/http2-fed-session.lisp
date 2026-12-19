@@ -45,6 +45,9 @@
                          :start2 (fed-session-input-position stream)
                          :end2 (+ (fed-session-input-position stream) take))
                 (incf (fed-session-input-position stream) take)
+                (when (= (fed-session-input-position stream) (length (fed-session-input stream)))
+                  (setf (fill-pointer (fed-session-input stream)) 0
+                        (fed-session-input-position stream) 0))
                 (return-from sb-gray:stream-read-sequence (+ start take))))
             (when (fed-session-input-closed-p stream)
               (return-from sb-gray:stream-read-sequence start))
