@@ -51,3 +51,19 @@
       (ensure-true condition)
       (ensure-equal :unexpected-tls-credentials
                     (http-server-error-reason-code condition)))))
+
+#+sbcl
+(deftest network-h2c-server-rejects-handshake-timeout
+  (dolist (timeout '(1 10 nil))
+    (let ((condition
+            (handler-case
+                (progn
+                  (make-http-server
+                   :transport :h2c :host "127.0.0.1" :port 0
+                   :handler (lambda (request) (declare (ignore request)))
+                   :handshake-timeout timeout)
+                  nil)
+              (http-server-error (error) error))))
+      (ensure-true condition)
+      (ensure-equal :unexpected-tls-credentials
+                    (http-server-error-reason-code condition)))))
