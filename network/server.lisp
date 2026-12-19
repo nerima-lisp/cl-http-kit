@@ -30,6 +30,7 @@
   max-connections
   max-handshakes
   max-concurrent-streams
+  (http2-max-control-frames 100)
   handshake-timeout
   request-timeout
   idle-timeout
@@ -325,6 +326,7 @@
       (max-connections 128)
       (max-handshakes 32)
       (max-concurrent-streams 100)
+      (http2-max-control-frames 100)
       (handshake-timeout 10 handshake-timeout-supplied-p)
       (request-timeout 30)
       (idle-timeout 60)
@@ -354,6 +356,7 @@
   (unless (and (%http-server-positive-integer-p max-connections)
                (%http-server-positive-integer-p max-handshakes)
                (%http-server-positive-integer-p max-concurrent-streams)
+               (and (integerp http2-max-control-frames) (<= 0 http2-max-control-frames))
                (%http-server-positive-integer-p max-header-bytes)
                (%http-server-positive-integer-p max-fields)
                (%http-server-positive-integer-p max-body-bytes)
@@ -395,6 +398,7 @@
                   :max-connections max-connections
                   :max-handshakes max-handshakes
                   :max-concurrent-streams max-concurrent-streams
+                  :http2-max-control-frames http2-max-control-frames
                   :handshake-timeout handshake-timeout
                   :request-timeout request-timeout
                   :idle-timeout idle-timeout
@@ -763,6 +767,7 @@
               (decf (http-server-buffered-body-bytes server) amount)))))
     (if (eq protocol :http2)
         (http-kit/http2:serve-http2-session stream (http-server-handler server) :stream-handler (http-server-stream-handler server) :max-concurrent-streams (http-server-max-concurrent-streams server)
+         :max-control-frames (http-server-http2-max-control-frames server)
          :max-header-bytes (http-server-max-header-bytes server)
          :max-fields (http-server-max-fields server)
          :max-body-bytes (http-server-max-body-bytes server)
