@@ -717,14 +717,15 @@
              (declare (ignore request))
              (make-http-response :status 204))))))))
 
-  (deftest http2-server-enforces-peer-and-local-concurrent-stream-limits
+  (deftest http2-server-enforces-local-not-peer-concurrent-stream-limit
     (dolist (settings-and-arguments
              (list (list (octets 0 3 0 0 0 0) nil)
-                   (list (octets) '(:max-concurrent-streams 0))))
-      (destructuring-bind (settings arguments) settings-and-arguments
+                   (list (octets) '(:max-concurrent-streams 0)) (list (octets) nil t)))
+      (destructuring-bind (settings arguments &optional update-p) settings-and-arguments
         (let* ((input (concatenate-octets
                        (h2-preface)
                        (h2-frame 4 0 0 settings)
+                       (if update-p (h2-frame 4 0 0 (octets 0 3 0 0 0 0)) (octets))
                        (h2-frame 1 4 1
                                  (h2-header-block
                                   (cons ":method" "GET")
@@ -745,7 +746,7 @@
                        (declare (ignore request))
                        (make-http-response :status 204))
                      arguments)
-            (declare (ignore count))
+            (ensure-equal (if arguments 0 1) count)
             (ensure-equal :eof reason)
             (let ((resets
                     (remove-if-not
@@ -753,7 +754,7 @@
                        (= (http-kit/http2::%h2-frame-type frame) 3))
                      (server-output-frames
                       (binary-session-output stream)))))
-              (ensure-equal 2 (length resets))
+              (ensure-equal (if arguments 2 0) (length resets))
               (dolist (frame resets)
                 (ensure-equal 7
                               (http-kit/http2::%h2-u32
