@@ -321,7 +321,7 @@
         (%https-listener-test-call-with-function-stubs
          (list
           (cons 'http-kit::%http-server-wait-for-listener-wakeup
-                (lambda (target &optional deadline)
+                (lambda (target deadline)
                   (declare (ignore target deadline))
                   (setf waited t
                         (http-kit::http-server-listener-wake-in-progress-p server)
@@ -332,20 +332,27 @@
         (ensure-equal :stopped (http-kit::http-server-state server))
         (ensure-false (http-kit::http-server-shutdown-coordinator server)))
       (let* ((server (%https-listener-make-server))
-             (waiter-ready (sb-thread:make-semaphore :count 0))
-             (woke nil)
-             (waiter
-               (sb-thread:make-thread
-                (lambda ()
-                  (http-kit::%with-http-server-lock (server)
-                    (sb-thread:signal-semaphore waiter-ready)
-                    (http-kit::%http-server-wait-for-listener-wakeup server))
-                  (setf woke t)))))
-        (sb-thread:wait-on-semaphore waiter-ready)
-        (http-kit::%with-http-server-lock (server)
-          (http-kit::%http-server-broadcast server))
-        (sb-thread:join-thread waiter)
-        (ensure-true woke))
+             (waiter-ready (sb-thread:make-semaphore)))
+        (setf (http-kit::http-server-listener-wake-in-progress-p server) t)
+        (let ((waiter
+                (sb-thread:make-thread
+                 (lambda ()
+                   (let ((http-kit::*http-server-clock-function*
+                           (lambda ()
+                             (sb-thread:signal-semaphore waiter-ready)
+                             10.0d0)))
+                     (http-kit::%http-server-wait-for-listener-wakeup server 15.0d0))
+                   t))))
+          (unwind-protect
+               (progn
+                 (ensure-true (sb-thread:wait-on-semaphore waiter-ready :timeout 5))
+                 (http-kit::%with-http-server-lock (server)
+                   (http-kit::%http-server-broadcast server))
+                 (ensure-true (sb-thread:wait-on-semaphore waiter-ready :timeout 5)))
+            (http-kit::%with-http-server-lock (server)
+              (setf (http-kit::http-server-listener-wake-in-progress-p server) nil)
+              (http-kit::%http-server-broadcast server))
+            (ensure-true (sb-thread:join-thread waiter :timeout 5)))))
       (let ((server (%https-listener-make-server)))
         (setf (http-kit::http-server-state server) :stopping
               (http-kit::http-server-supervisor server)

@@ -1,23 +1,75 @@
 (in-package #:http-kit/test)
 
+#+sbcl
+(deftest http-server-stop-after-listener-wake-completes-before-wait
+  (let* ((server (make-http-server :transport :h2c :host "127.0.0.1" :port 0
+                                   :handler (constantly nil)))
+         (timeout 2.0d0)
+         (accept-entered (sb-thread:make-semaphore))
+         (wait-entered (sb-thread:make-semaphore))
+         (wake-finished (sb-thread:make-semaphore))
+         (coordinator nil)
+         (accept (fdefinition 'http-kit/network:accept-http-tcp-stream))
+         (network-wake (fdefinition 'http-kit/network:wake-http-tcp-listener))
+         (server-wake (fdefinition 'http-kit::%http-server-wake-listener))
+         (wait-for-wake (fdefinition 'http-kit::%http-server-wait-for-listener-wakeup)))
+    (unwind-protect
+         (%https-listener-test-call-with-function-stubs
+          (list
+           (cons 'http-kit/network:accept-http-tcp-stream
+                 (lambda (&rest arguments)
+                   (sb-thread:signal-semaphore accept-entered)
+                   (apply accept arguments)))
+           (cons 'http-kit/network:wake-http-tcp-listener
+                 (lambda (listener)
+                   (prog1 (funcall network-wake listener)
+                     (ensure-true (sb-thread:wait-on-semaphore wait-entered :timeout 5)))))
+           (cons 'http-kit::%http-server-wake-listener
+                 (lambda (target)
+                   (prog1 (funcall server-wake target)
+                     (sb-thread:signal-semaphore wake-finished))))
+           (cons 'http-kit::%http-server-wait-for-listener-wakeup
+                 (lambda (target deadline)
+                   (setf coordinator sb-thread:*current-thread*)
+                   (sb-thread:signal-semaphore wait-entered)
+                   (ensure-true (sb-thread:wait-on-semaphore wake-finished :timeout 5))
+                   (funcall wait-for-wake target deadline))))
+          (lambda ()
+            (unwind-protect
+                 (progn
+                   (start-http-server server)
+                   (ensure-true (sb-thread:wait-on-semaphore accept-entered :timeout 5))
+                   (let ((started-at (get-internal-real-time)))
+                     (stop-http-server server :graceful-timeout timeout)
+                     (ensure-equal
+                      :stopped
+                      (http-kit::%with-http-server-lock (server)
+                        (http-kit::http-server-state server)))
+                     (ensure-true (< (- (get-internal-real-time) started-at)
+                                     (* timeout internal-time-units-per-second)))))
+              (sb-thread:signal-semaphore wake-finished)
+              (when coordinator
+                (sb-thread:join-thread coordinator :timeout 5)))))
+      (stop-http-server server :graceful-timeout timeout))))
+
 (progn
   #+sbcl
   (deftest https-listener-covers-shutdown-deadline-waits
     (%with-https-listener-test-stubs (context)
       (ensure-true context)
       (let* ((server (%https-listener-make-server))
-             (http-kit::*http-server-clock-function* (lambda () 10.0d0))
-             (releaser
-               (sb-thread:make-thread
-                (lambda ()
-                  (sleep 0.02d0)
-                  (http-kit::%with-http-server-lock (server)
-                    (http-kit::%http-server-broadcast server))))))
-        (http-kit::%http-server-wait-for-listener-wakeup server)
-        (sb-thread:join-thread releaser)
-        (http-kit::%with-http-server-lock (server)
-          (http-kit::%http-server-wait-for-listener-wakeup server 10.01d0))
-        (http-kit::%http-server-wait-for-listener-wakeup server 10.0d0))
+             (clock-read-p nil)
+             (http-kit::*http-server-clock-function*
+               (lambda ()
+                 (setf clock-read-p t)
+                 10.0d0)))
+        (http-kit::%http-server-wait-for-listener-wakeup server 10.01d0)
+        (ensure-false clock-read-p)
+        (setf (http-kit::http-server-listener-wake-in-progress-p server) t)
+        (http-kit::%http-server-wait-for-listener-wakeup server 10.0d0)
+        (ensure-true clock-read-p)
+        (http-kit::%http-server-wait-for-listener-wakeup server 10.01d0)
+        (ensure-true (http-kit::http-server-listener-wake-in-progress-p server)))
       (let* ((server (%https-listener-make-server))
              (clock-values '(10.0d0 10.02d0))
              (http-kit::*http-server-clock-function*
