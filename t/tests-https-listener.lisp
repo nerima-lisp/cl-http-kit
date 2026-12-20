@@ -2576,6 +2576,10 @@
              (ensure-equal
               server
               (stop-http-server server :graceful-timeout 1))
+             (%https-listener-wait
+              (lambda ()
+                (http-kit::%with-http-server-lock (server)
+                  (eq :stopped (http-kit::http-server-state server)))))
              (signals error
                (cl-tls-kit:rotate-tls13-server-ticket-key-store
                 (first stores)))
