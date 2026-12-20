@@ -7,6 +7,8 @@ Unreleased entries describe pending changes. Versioned sections record historica
 - Add HTTP/2 streaming server handlers and cleartext HTTP/2 prior-knowledge listeners via =make-http-server :transport :h2c=.
 ** Added for 0.7.1
 - Add =:http2-max-control-frames= to =make-http-server= and expose the peer address to handlers.
+** Fixed for 0.7.2
+- Recheck the listener wake state under the HTTP server lock during shutdown, preventing a completed wake from delaying stop until the graceful timeout.
 
 * 0.6.0 - 2026-12-13
 ** Added
