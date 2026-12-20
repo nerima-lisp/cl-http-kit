@@ -18,6 +18,7 @@
                                        (h2-preface) (h2-frame 4 0 0 (octets))
                                        (stream-request-headers-block)))
              (ensure-true (sb-thread:wait-on-semaphore finished :timeout 5))
+             (fed-session-feed stream (h2-frame 0 0 1 (octets)))
              (dotimes (index 4)
                (declare (ignore index))
                (fed-session-feed stream (h2-frame 0 0 1 chunk)))
@@ -61,6 +62,29 @@
                                      :key (lambda (frame)
                                             (http-kit/http2::%h2-u32
                                              (http-kit/http2::%h2-frame-payload frame) 0))))))
+        (fed-session-close-input stream)))))
+
+#+sbcl
+(deftest http2-response-rejects-data-after-ended-request
+  (let ((stream (make-instance (quote fed-session-stream)))
+        (finished (sb-thread:make-semaphore)))
+    (multiple-value-bind (thread outcome)
+        (start-streaming-session
+         stream
+         (lambda (request io)
+           (declare (ignore request))
+           (http-kit/http2:write-http2-stream-headers io :end-stream-p t)
+           (sb-thread:signal-semaphore finished)))
+      (unwind-protect
+           (progn
+             (fed-session-feed stream (concatenate-octets
+                                       (h2-preface) (h2-frame 4 0 0 (octets))
+                                       (stream-request-headers-block t)))
+             (ensure-true (sb-thread:wait-on-semaphore finished :timeout 5))
+             (fed-session-feed stream (h2-frame 0 0 1 (octets 1)))
+             (fed-session-close-input stream)
+             (sb-thread:join-thread thread :timeout 5)
+             (ensure-true (typep (second outcome) (quote http-protocol-error))))
         (fed-session-close-input stream)))))
 
 #+sbcl
