@@ -5,6 +5,8 @@ Unreleased entries describe pending changes. Versioned sections record historica
 ** Added for 0.7.0
 - Add full-duplex HTTP/2 client streams with concurrent request writes and response reads, trailers, flow control, and cancellation on SBCL.
 - Add HTTP/2 streaming server handlers and cleartext HTTP/2 prior-knowledge listeners via =make-http-server :transport :h2c=.
+** Added for 0.7.1
+- Add =:http2-max-control-frames= to =make-http-server= and expose the peer address to handlers.
 
 * 0.6.0 - 2026-12-13
 ** Added
