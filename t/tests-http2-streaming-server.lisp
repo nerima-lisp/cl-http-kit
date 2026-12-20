@@ -1,6 +1,45 @@
 (in-package #:http-kit/test)
 
 #+sbcl
+(deftest http2-early-response-discards-in-flight-request-data
+  (dolist (mode (list :headers :trailers))
+    (let ((stream (make-instance (quote fed-session-stream)))
+          (finished (sb-thread:make-semaphore)))
+      (multiple-value-bind (thread outcome)
+          (start-streaming-session
+           stream
+           (lambda (request io)
+             (declare (ignore request))
+             (if (eq mode :headers)
+                 (http-kit/http2:write-http2-stream-headers io :end-stream-p t)
+                 (progn (http-kit/http2:write-http2-stream-headers io)
+                        (http-kit/http2:end-http2-stream io)))
+             (sb-thread:signal-semaphore finished)))
+        (unwind-protect
+             (progn
+               (fed-session-feed stream (concatenate-octets
+                                         (h2-preface) (h2-frame 4 0 0 (octets))
+                                         (stream-request-headers-block)))
+               (ensure-true (sb-thread:wait-on-semaphore finished :timeout 5))
+               (fed-session-feed stream (concatenate-octets
+                                         (h2-frame 0 1 1 (octets 1 2 3 4 5))
+                                         (h2-frame 6 0 0 (octets 0 0 0 0 0 0 0 0))))
+               (fed-session-close-input stream)
+               (sb-thread:join-thread thread :timeout 5)
+               (ensure-equal :eof (second outcome))
+               (ensure-true (streaming-output-has-frame-p stream 6 :stream-id 0 :flags 1))
+               (let ((updates (remove-if-not
+                               (lambda (frame)
+                                 (and (= 8 (http-kit/http2::%h2-frame-type frame))
+                                      (= 0 (http-kit/http2::%h2-frame-stream-id frame))))
+                               (streaming-output-frames stream))))
+                 (ensure-true (some (lambda (frame)
+                                      (= 5 (http-kit/http2::%h2-u32
+                                            (http-kit/http2::%h2-frame-payload frame) 0)))
+                                    updates))))
+          (fed-session-close-input stream))))))
+
+#+sbcl
 (deftest http2-response-end-unblocks-request-reader
   (dolist (mode (list :headers :trailers))
     (let ((stream (make-instance (quote fed-session-stream)))

@@ -1377,6 +1377,12 @@ values.
          (when (> length receive-connection-window)
            (%h2-server-error "HTTP/2 connection receive window was exceeded"
                              length +http2-flow-control-error+))
+         (when (and (%h2-server-stream-responded-p state)
+                    (not (%h2-server-stream-end-stream-p state)))
+           (when (plusp length) (%h2-send-window-update writer 0 length))
+           (when (plusp (logand (%h2-frame-flags frame) +http2-end-stream-flag+))
+             (setf (%h2-server-stream-end-stream-p state) t))
+           (return-from handle-data nil))
          (when (> length (%h2-server-stream-receive-window state))
            (%h2-send-window-update writer 0 length)
            (%h2-send-rst-stream writer stream-id +http2-flow-control-error+)
