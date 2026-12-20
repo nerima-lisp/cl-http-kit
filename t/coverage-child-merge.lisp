@@ -197,7 +197,23 @@
                          "cl-http-kit/observability" "cl-http-kit/client"
                          "cl-http-kit/network" "cl-http-kit/tls"))
            (asdf:load-system name :force t))
-         (asdf:load-system "cl-http-kit/test" :force t))
+         (progn
+           (check (null (find-method (function asdf:perform) (quote (:after))
+                                     (list (find-class (quote asdf:compile-op))
+                                           (find-class (quote asdf:cl-source-file))) nil))
+                  :available-compile-gc-seam)
+           (let ((gc-method
+                   (eval (quote (defmethod asdf:perform :after
+                                    ((op asdf:compile-op) (component asdf:cl-source-file))
+                                  (declare (ignore op component))
+                                  (sb-ext:gc :full t))))))
+             (unwind-protect
+                  (asdf:load-system "cl-http-kit/test" :force t)
+               (remove-method (function asdf:perform) gc-method)))
+           (check (null (find-method (function asdf:perform) (quote (:after))
+                                     (list (find-class (quote asdf:compile-op))
+                                           (find-class (quote asdf:cl-source-file))) nil))
+                  :compile-gc-seam-restored)))
     (when method (remove-method #'asdf:perform method)))
   (let* ((roots (append *roots* *roots*))
          (index (http-coverage-child-merge::code-index roots))
