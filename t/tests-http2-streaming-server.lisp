@@ -1,6 +1,69 @@
 (in-package #:http-kit/test)
 
 #+sbcl
+(deftest http2-early-response-replenishes-connection-window
+  (let ((stream (make-instance (quote fed-session-stream)))
+        (finished (sb-thread:make-semaphore))
+        (chunk (make-array 16383 :element-type (quote (unsigned-byte 8)) :initial-element 1)))
+    (multiple-value-bind (thread outcome)
+        (start-streaming-session
+         stream
+         (lambda (request io)
+           (declare (ignore request))
+           (http-kit/http2:write-http2-stream-headers io :status 200 :end-stream-p t)
+           (sb-thread:signal-semaphore finished)))
+      (unwind-protect
+           (progn
+             (fed-session-feed stream (concatenate-octets
+                                       (h2-preface) (h2-frame 4 0 0 (octets))
+                                       (stream-request-headers-block)))
+             (ensure-true (sb-thread:wait-on-semaphore finished :timeout 5))
+             (dotimes (index 4)
+               (declare (ignore index))
+               (fed-session-feed stream (h2-frame 0 0 1 chunk)))
+             (sb-thread:with-mutex ((fed-session-lock stream))
+               (loop repeat 20
+                     until (>= (count-if (lambda (frame)
+                                           (and (= 8 (http-kit/http2::%h2-frame-type frame))
+                                                (= 0 (http-kit/http2::%h2-frame-stream-id frame))))
+                                         (server-output-frames (fed-session-output stream)))
+                               4)
+                     do (sb-thread:condition-wait (fed-session-condition stream)
+                                                  (fed-session-lock stream) :timeout 0.25)))
+             (ensure-equal 4 (streaming-output-count stream 8 0))
+             (fed-session-feed stream
+                               (concatenate-octets
+                                (h2-frame 0 1 1 chunk)
+                                (h2-frame 1 5 3
+                                          (h2-header-block (cons ":method" "POST")
+                                                           (cons ":scheme" "https")
+                                                           (cons ":authority" "example.com")
+                                                           (cons ":path" "/next")))))
+             (ensure-true (sb-thread:wait-on-semaphore finished :timeout 5))
+             (fed-session-close-input stream)
+             (sb-thread:join-thread thread :timeout 5)
+             (ensure-equal :eof (second outcome))
+             (ensure-equal 1 (streaming-output-count stream 1 3))
+             (let ((response (find-if (lambda (frame)
+                                        (and (= 1 (http-kit/http2::%h2-frame-type frame))
+                                             (= 3 (http-kit/http2::%h2-frame-stream-id frame))))
+                                      (streaming-output-frames stream))))
+               (ensure-equal "200" (cdr (assoc ":status" (server-response-fields response)
+                                                :test #'string=))))
+             (let ((updates (remove-if-not
+                             (lambda (frame)
+                               (and (= 8 (http-kit/http2::%h2-frame-type frame))
+                                    (= 0 (http-kit/http2::%h2-frame-stream-id frame))))
+                             (streaming-output-frames stream))))
+               (ensure-equal 5 (length updates))
+               (ensure-equal 81915
+                             (reduce #'+ updates
+                                     :key (lambda (frame)
+                                            (http-kit/http2::%h2-u32
+                                             (http-kit/http2::%h2-frame-payload frame) 0))))))
+        (fed-session-close-input stream)))))
+
+#+sbcl
 (deftest http2-early-response-discards-in-flight-request-data
   (dolist (mode (list :headers :trailers))
     (let ((stream (make-instance (quote fed-session-stream)))
