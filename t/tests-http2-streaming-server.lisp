@@ -1,6 +1,66 @@
 (in-package #:http-kit/test)
 
 #+sbcl
+(deftest http2-late-data-after-next-stream-headers
+  (let ((stream (make-instance (quote fed-session-stream)))
+        (first-finished (sb-thread:make-semaphore))
+        (first-handler nil))
+    (multiple-value-bind (thread outcome)
+        (start-streaming-session
+         stream
+         (lambda (request io)
+           (when (string= (http-request-target request) "/stream")
+             (setf first-handler sb-thread:*current-thread*))
+           (http-kit/http2:write-http2-stream-headers io :status 200 :end-stream-p t)
+           (when (string= (http-request-target request) "/stream")
+             (sb-thread:signal-semaphore first-finished))))
+      (unwind-protect
+           (progn
+             (fed-session-feed stream (concatenate-octets
+                                       (h2-preface) (h2-frame 4 0 0 (octets))
+                                       (stream-request-headers-block)))
+             (ensure-true (sb-thread:wait-on-semaphore first-finished :timeout 5))
+             (sb-thread:join-thread first-handler :timeout 5)
+             (fed-session-feed stream
+                               (concatenate-octets
+                                (h2-frame 1 5 3
+                                          (h2-header-block (cons ":method" "POST")
+                                                           (cons ":scheme" "https")
+                                                           (cons ":authority" "example.com")
+                                                           (cons ":path" "/next")))
+                                (h2-frame 0 0 1 (octets))
+                                (h2-frame 0 1 1 (octets 1 2 3 4 5))
+                                (h2-frame 6 0 0 (octets 0 0 0 0 0 0 0 0))))
+             (fed-session-close-input stream)
+             (sb-thread:join-thread thread :timeout 5)
+             (ensure-equal :eof (second outcome))
+             (ensure-equal 1 (streaming-output-count stream 1 3))
+             (ensure-true (streaming-output-has-frame-p stream 6 :stream-id 0 :flags 1))
+             (let ((update (find-if (lambda (frame)
+                                      (and (= 8 (http-kit/http2::%h2-frame-type frame))
+                                           (= 0 (http-kit/http2::%h2-frame-stream-id frame))))
+                                    (streaming-output-frames stream))))
+               (ensure-true update)
+               (ensure-equal 5 (http-kit/http2::%h2-u32
+                                (http-kit/http2::%h2-frame-payload update) 0))))
+        (fed-session-close-input stream)))))
+
+#+sbcl
+(deftest http2-rejects-data-on-idle-client-stream
+  (let ((stream (make-instance (quote fed-session-stream))))
+    (multiple-value-bind (thread outcome)
+        (start-streaming-session stream (lambda (request io) (declare (ignore request io))))
+      (unwind-protect
+           (progn
+             (fed-session-feed stream (concatenate-octets
+                                       (h2-preface) (h2-frame 4 0 0 (octets))
+                                       (h2-frame 0 0 1 (octets 1))))
+             (fed-session-close-input stream)
+             (sb-thread:join-thread thread :timeout 5)
+             (ensure-true (typep (second outcome) (quote http-protocol-error))))
+        (fed-session-close-input stream)))))
+
+#+sbcl
 (deftest http2-early-response-replenishes-connection-window
   (let ((stream (make-instance (quote fed-session-stream)))
         (finished (sb-thread:make-semaphore))

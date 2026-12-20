@@ -1372,11 +1372,16 @@ values.
             (length (length payload))
             (body (%h2-data-payload frame)))
        (%h2-server-invalid-stream-id stream-id)
-       (unless state (%h2-server-error "HTTP/2 DATA frame references an unknown stream" stream-id))
+       (unless state
+         (when (> stream-id last-client-stream-id)
+           (%h2-server-error "HTTP/2 DATA frame references an unknown stream" stream-id)))
        (sb-thread:with-recursive-lock (session-lock)
          (when (> length receive-connection-window)
            (%h2-server-error "HTTP/2 connection receive window was exceeded"
                              length +http2-flow-control-error+))
+         (unless state
+           (when (plusp length) (%h2-send-window-update writer 0 length))
+           (return-from handle-data nil))
          (when (and (%h2-server-stream-responded-p state)
                     (not (%h2-server-stream-end-stream-p state)))
            (when (plusp length) (%h2-send-window-update writer 0 length))
