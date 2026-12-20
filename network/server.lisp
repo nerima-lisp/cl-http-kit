@@ -430,23 +430,17 @@
   #-sbcl
   (declare (ignore server)))
 
-(defun %http-server-wait-for-listener-wakeup (server &optional deadline)
+(defun %http-server-wait-for-listener-wakeup (server deadline)
   #+sbcl
-  (flet ((wait ()
-           (if deadline
-               (let ((remaining (- deadline (%http-server-now))))
-                 (when (plusp remaining)
-                   (sb-thread:condition-wait
-                    (http-server-waitqueue server)
-                    (http-server-lock server)
-                    :timeout remaining)))
-             (sb-thread:condition-wait
-              (http-server-waitqueue server)
-              (http-server-lock server)))))
-    (if (sb-thread:holding-mutex-p (http-server-lock server))
-        (wait)
-      (%with-http-server-lock (server)
-        (wait))))
+  (%with-http-server-lock (server)
+    (loop while (http-server-listener-wake-in-progress-p server)
+          do (let ((remaining (- deadline (%http-server-now))))
+               (unless (and (plusp remaining)
+                            (sb-thread:condition-wait
+                             (http-server-waitqueue server)
+                             (http-server-lock server)
+                             :timeout remaining))
+                 (return)))))
   #-sbcl
   (declare (ignore server deadline))
   #-sbcl
@@ -1105,10 +1099,7 @@
                    (and supervisor
                         (not (eq supervisor coordinator))
                         (sb-thread:thread-alive-p supervisor)))
-             (loop while (and (http-server-listener-wake-in-progress-p server)
-                              (< (%http-server-now) cleanup-deadline))
-                   do (%http-server-wait-for-listener-wakeup
-                       server cleanup-deadline))
+             (%http-server-wait-for-listener-wakeup server cleanup-deadline)
              (%with-http-server-lock (server)
                (setf listener (http-server-listener server)))
              (%http-server-close-listener-object listener)
