@@ -250,6 +250,8 @@
                (:file "tests-https-listener")
                (:file "tests-https-listener-coverage")
                (:file "tests-https-listener-shutdown-coverage")
+               (:file "tests-server-ownership")
+               (:file "tests-server-ownership-errors")
                (:file "runner"))
   :perform (asdf:test-op (op c)
              (declare (ignore op c))
