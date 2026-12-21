@@ -10,6 +10,10 @@ Unreleased entries describe pending changes. Versioned sections record historica
 ** Fixed for 0.7.2
 - Recheck the listener wake state under the HTTP server lock during shutdown, preventing a completed wake from delaying stop until the graceful timeout.
 
+** Fixed for 0.7.3
+- Track connection ownership during forced shutdown to prevent a separate thread from closing a stream while its worker reads it.
+  If socket shutdown returns NIL, the server falls back to closing the stream from the stopping thread.
+
 * 0.6.0 - 2026-12-13
 ** Added
 - Add =make-static-file-handler= to =cl-http-kit/network= for serving files with GET and HEAD, directory indexes, and configurable content types. The handler rejects paths outside the root. The root must be a trusted directory; concurrent replacement of its contents with symlinks is not prevented.
