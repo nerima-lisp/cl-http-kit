@@ -1789,12 +1789,19 @@
                  (ensure-true
                   (sb-thread:wait-on-semaphore session-entered :timeout 5))
                  (setf stop-error
-                       (handler-case
-                           (progn
-                             (stop-http-server
-                              server :graceful-timeout 0.05)
-                             nil)
-                         (error (condition) condition)))
+                       (%https-listener-test-call-with-function-stubs
+                        (list
+                         (cons 'http-kit/network::%network-shutdown-accepted-stream
+                               (lambda (&rest arguments)
+                                 (declare (ignore arguments))
+                                 nil)))
+                        (lambda ()
+                          (handler-case
+                              (progn
+                                (stop-http-server
+                                 server :graceful-timeout 0.05)
+                                nil)
+                            (error (condition) condition)))))
                  (progn
                    (ensure-false stop-error)
                    (%https-listener-wait

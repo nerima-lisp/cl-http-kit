@@ -71,6 +71,8 @@
   tls-stream
   ticket-key-store
   (handshake-p t)
+  (ownership :registered)
+  (close-in-progress-p nil)
   (closing-p nil)
   (closed-p nil)
   peer-address
@@ -659,49 +661,53 @@
 
 (defun %http-server-close-connection-stream (server connection &key (abort t))
   (let ((stream nil)
-        (socket nil))
+        (socket nil)
+        (claimed-p nil))
     (%with-http-server-lock (server)
-      (cond
-        ((%http-server-connection-closing-p connection)
-         (when abort
-           (setf stream (%http-server-connection-raw-stream connection)
-                 socket (%http-server-connection-raw-socket connection)
-                 (%http-server-connection-closed-p connection) t)))
-        ((%http-server-connection-closed-p connection)
-         nil)
-        (t
-         (setf (%http-server-connection-closing-p connection) t
-               stream (or (%http-server-connection-tls-stream connection)
-                          (%http-server-connection-raw-stream connection)))
-         (when abort
-           (setf socket (%http-server-connection-raw-socket connection)
-                 (%http-server-connection-closed-p connection) t)))))
-    (when (and abort socket)
-      (http-kit/network::%network-shutdown-socket socket))
-    (when stream
-      (unless (and abort (not (open-stream-p stream)))
-        (handler-case
-            #+sbcl
-            (http-kit/network::%network-close-accepted-stream
-             stream :abort abort)
-            #-sbcl
-            (close stream :abort abort)
-          (error ()
-            (unless (or (and abort (not (open-stream-p stream)))
-                        (and (not abort)
-                             (%with-http-server-lock (server)
-                               (%http-server-connection-closed-p connection))))
-              (%http-server-mark-failed
-               server
-               (make-condition 'http-server-error
-                               :reason-code :connection-close-failed
-                               :phase :close))))))
-      (%with-http-server-lock (server)
-        (setf (%http-server-connection-closing-p connection) nil
-              (%http-server-connection-closed-p connection) t
-              (%http-server-connection-raw-stream connection) nil
-              (%http-server-connection-raw-socket connection) nil
-              (%http-server-connection-tls-stream connection) nil)))
+      #+sbcl
+      (loop while (%http-server-connection-close-in-progress-p connection)
+            do (sb-thread:condition-wait
+                (http-server-waitqueue server) (http-server-lock server)))
+      (unless (%http-server-connection-closed-p connection)
+        (setf claimed-p t
+              (%http-server-connection-close-in-progress-p connection) t
+              (%http-server-connection-closing-p connection) t
+              stream (or (%http-server-connection-tls-stream connection)
+                         (%http-server-connection-raw-stream connection))
+              socket (and abort (%http-server-connection-raw-socket connection)))))
+    (when claimed-p
+      (unwind-protect
+           (progn
+             (when socket
+               (http-kit/network::%network-shutdown-socket socket))
+             (when stream
+               (unless (and abort (not (open-stream-p stream)))
+                 (handler-case
+                     #+sbcl
+                     (http-kit/network::%network-close-accepted-stream
+                      stream :abort abort)
+                     #-sbcl
+                     (close stream :abort abort)
+                   (error ()
+                     (unless (or (and abort (not (open-stream-p stream)))
+                                 (and (not abort)
+                                      (%with-http-server-lock (server)
+                                        (or (%http-server-connection-closed-p connection)
+                                            (eq (%http-server-connection-ownership connection)
+                                                :closing)))))
+                       (%http-server-mark-failed
+                        server
+                        (make-condition 'http-server-error
+                                        :reason-code :connection-close-failed
+                                        :phase :close))))))))
+        (%with-http-server-lock (server)
+          (setf (%http-server-connection-close-in-progress-p connection) nil
+                (%http-server-connection-closing-p connection) nil
+                (%http-server-connection-closed-p connection) t
+                (%http-server-connection-raw-stream connection) nil
+                (%http-server-connection-raw-socket connection) nil
+                (%http-server-connection-tls-stream connection) nil)
+          (%http-server-broadcast server))))
     nil))
 
 (defun %http-server-set-tls-stream (server connection stream)
@@ -788,6 +794,22 @@
          :close-stream nil))))
 
 (defun %http-server-run-connection (server connection)
+  (let ((owned-p
+          (%with-http-server-lock (server)
+            (if (eq (%http-server-connection-ownership connection) :registered)
+                (progn
+                  (setf (%http-server-connection-ownership connection) :owned)
+                  t)
+                (progn
+                  #+sbcl
+                  (loop until (%http-server-connection-closed-p connection)
+                        do (sb-thread:condition-wait
+                            (http-server-waitqueue server)
+                            (http-server-lock server)))
+                  nil)))))
+    (unless owned-p
+      (%http-server-release-connection server connection)
+      (return-from %http-server-run-connection nil)))
   (let ((phase :handshake)
         (protocol nil)
         (reported-p (list nil))
@@ -1071,7 +1093,27 @@
 
 (defun %http-server-force-close-connections (server)
   (dolist (connection (%http-server-connection-snapshot server))
-    (%http-server-close-connection-stream server connection))
+    (let ((action nil)
+          (stream nil))
+      (unwind-protect
+           (progn
+             (%with-http-server-lock (server)
+               (case (%http-server-connection-ownership connection)
+                 (:registered
+                  (setf action :registered
+                        (%http-server-connection-ownership connection) :closing))
+                 (:owned
+                  (setf action :owned
+                        stream (%http-server-connection-raw-stream connection)
+                        (%http-server-connection-ownership connection) :closing))))
+             (when (eq action :owned)
+               (unless #+sbcl
+                       (and stream
+                            (http-kit/network::%network-shutdown-accepted-stream stream))
+                       #-sbcl nil
+                 (%http-server-close-connection-stream server connection))))
+        (when (eq action :registered)
+          (%http-server-close-connection-stream server connection)))))
   nil)
 
 (progn
